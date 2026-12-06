@@ -1,34 +1,22 @@
 {
-  "id": "4e39b2a7-6c81-4f02-9d35-ae70c1b862f4",
-  "name": "Silent Velvet Stars",
-  "pattern": "sparkle",
+  "id": "1ce90c61-0c2a-4281-95a8-480d9defbb42",
+  "name": "Warm White Still",
+  "pattern": "wave",
   "palette": [
     [
+      180,
+      90,
       18,
-      8,
-      42,
-      12
+      255
     ],
     [
-      72,
-      22,
-      65,
-      35
-    ],
-    [
-      135,
-      65,
-      40,
-      90
-    ],
-    [
-      0,
-      0,
-      0,
-      180
+      180,
+      90,
+      18,
+      255
     ]
   ],
-  "brightness": 0.16,
+  "brightness": 0.3,
   "cycles": 1,
-  "expires_at": "2026-12-06T23:00:00Z"
+  "expires_at": "2026-12-07T00:49:00Z"
 }
