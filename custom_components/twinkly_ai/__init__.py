@@ -85,9 +85,11 @@ async def async_setup_entry(hass: HomeAssistant, entry):
                 async with session.get(FEED, params={"t":int(datetime.now(timezone.utc).timestamp())//60},
                     timeout=ClientTimeout(total=12), allow_redirects=False) as response:
                     response.raise_for_status()
-                    raw = await response.content.read(8193)
-                    if len(raw)>8192:
-                        raise ValueError("Scene too large")
+                    raw = bytearray()
+                    async for chunk in response.content.iter_chunked(2048):
+                        raw.extend(chunk)
+                        if len(raw)>8192:
+                            raise ValueError("Scene too large")
                 data = json.loads(raw)
                 if data == {}:
                     return
