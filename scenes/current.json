@@ -1,22 +1,22 @@
 {
-  "id": "8af9cf08-5bc5-4db4-b4b2-67153d418ccd",
-  "name": "Candlelight Gold",
+  "id": "4a4625d1-c6e9-4eba-b7cc-f57e6f4a8d59",
+  "name": "Ruby Red Check",
   "pattern": "wave",
   "palette": [
     [
-      235,
-      135,
-      32,
-      28
+      255,
+      0,
+      0,
+      0
     ],
     [
-      235,
-      135,
-      32,
-      28
+      255,
+      0,
+      0,
+      0
     ]
   ],
-  "brightness": 0.28,
+  "brightness": 0.35,
   "cycles": 1,
-  "expires_at": "2026-12-07T03:11:00Z"
+  "expires_at": "2026-12-07T01:45:00Z"
 }
