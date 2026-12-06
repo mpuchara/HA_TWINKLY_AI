@@ -2,8 +2,8 @@
   "domain": "twinkly_ai",
   "name": "Twinkly AI Director",
   "version": "0.1.0",
-  "documentation": "https://github.com/mpuchara/HA_TWINLY_AI",
-  "issue_tracker": "https://github.com/mpuchara/HA_TWINLY_AI/issues",
+  "documentation": "https://github.com/mpuchara/HA_TWINKLY_AI",
+  "issue_tracker": "https://github.com/mpuchara/HA_TWINKLY_AI/issues",
   "codeowners": [
     "@mpuchara"
   ],

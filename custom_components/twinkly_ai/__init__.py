@@ -15,7 +15,7 @@ from .renderer import validate
 from .xled import Xled
 
 DOMAIN = "twinkly_ai"
-FEED = "https://raw.githubusercontent.com/mpuchara/HA_TWINLY_AI/main/scenes/current.json"
+FEED = "https://raw.githubusercontent.com/mpuchara/HA_TWINKLY_AI/main/scenes/current.json"
 _LOG = logging.getLogger(__name__)
 
 async def async_setup_entry(hass: HomeAssistant, entry):

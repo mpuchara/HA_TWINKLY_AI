@@ -3,7 +3,7 @@
 Custom integration for Home Assistant, not a Supervisor add-on. Uses the existing Twinkly light as an on/off guard and generates new 600-LED (or other supported RGBW counts) movies locally via the unofficial XLED API. No OpenAI API key, inbound port, or HA token required.
 
 ## Installation
-1. HACS > three dots > Custom repositories > add https://github.com/mpuchara/HA_TWINLY_AI as **Integration** > Download. If HACS does not offer a version, download the source ZIP from GitHub and copy custom_components/twinkly_ai into /config/custom_components/.
+1. HACS > three dots > Custom repositories > add https://github.com/mpuchara/HA_TWINKLY_AI as **Integration** > Download. If HACS does not offer a version, download the source ZIP from GitHub and copy custom_components/twinkly_ai into /config/custom_components/.
 2. Restart HA. Settings > Devices & services > Add integration > Twinkly AI Director. Enter your private IPv4 address and existing light entity ID. The IP and entity are stored only in HA.
 3. Turn on the tree manually. Developer tools > Actions > twinkly_ai.test_animation. Check the persistent notification and the physical lights.
 4. Only after a successful test, run twinkly_ai.enable_ai if you want autonomous changes. Run twinkly_ai.disable_ai to stop. After a HA restart repeat the test and enable steps. The test allocates one movie slot each time.
