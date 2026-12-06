@@ -1,0 +1,15 @@
+{
+  "domain": "twinkly_ai",
+  "name": "Twinkly AI Director",
+  "version": "0.1.0",
+  "documentation": "https://github.com/mpuchara/HA_TWINLY_AI",
+  "issue_tracker": "https://github.com/mpuchara/HA_TWINLY_AI/issues",
+  "codeowners": [
+    "@mpuchara"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "iot_class": "local_polling",
+  "integration_type": "service",
+  "requirements": []
+}

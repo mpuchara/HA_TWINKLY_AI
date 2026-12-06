@@ -1,0 +1,22 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Twinkly AI Director",
+        "description": "Enter the local Twinkly IP and the existing HA light entity. AI is initially disabled.",
+        "data": {
+          "host": "Local IPv4 address",
+          "light_entity": "Twinkly light entity ID"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot contact controller or invalid private IPv4 address.",
+      "invalid_entity": "Existing light entity not found.",
+      "unsupported_device": "Expected a supported RGBW controller."
+    },
+    "abort": {
+      "single_instance_allowed": "Only one controller is supported in this preview."
+    }
+  }
+}

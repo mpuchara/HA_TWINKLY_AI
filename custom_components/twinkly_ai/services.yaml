@@ -1,0 +1,12 @@
+test_animation:
+  name: Test animation
+  description: Upload and select a gentle RGBW test movie. Requires tree already on. Disables AI polling.
+enable_ai:
+  name: Enable AI
+  description: Opt into the public scene feed after a successful test. Resets on restart.
+disable_ai:
+  name: Disable AI
+  description: Stop autonomous updates without changing the current effect.
+poll_now:
+  name: Check scene now
+  description: Check for a fresh scene only if AI is enabled.
