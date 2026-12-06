@@ -1,22 +1,22 @@
 {
-  "id": "1ce90c61-0c2a-4281-95a8-480d9defbb42",
-  "name": "Warm White Still",
+  "id": "8af9cf08-5bc5-4db4-b4b2-67153d418ccd",
+  "name": "Candlelight Gold",
   "pattern": "wave",
   "palette": [
     [
-      180,
-      90,
-      18,
-      255
+      235,
+      135,
+      32,
+      28
     ],
     [
-      180,
-      90,
-      18,
-      255
+      235,
+      135,
+      32,
+      28
     ]
   ],
-  "brightness": 0.3,
+  "brightness": 0.28,
   "cycles": 1,
-  "expires_at": "2026-12-07T00:49:00Z"
+  "expires_at": "2026-12-07T03:11:00Z"
 }
