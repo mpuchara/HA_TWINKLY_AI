@@ -1,40 +1,34 @@
 {
-  "id": "b38fa125-6e91-4c7a-a4d2-8e50b93f621c",
-  "name": "Amber Frost Lantern",
-  "pattern": "wave",
+  "id": "4e39b2a7-6c81-4f02-9d35-ae70c1b862f4",
+  "name": "Silent Velvet Stars",
+  "pattern": "sparkle",
   "palette": [
     [
-      12,
-      27,
+      18,
+      8,
       42,
-      8
+      12
     ],
     [
-      30,
-      80,
-      85,
-      40
+      72,
+      22,
+      65,
+      35
+    ],
+    [
+      135,
+      65,
+      40,
+      90
     ],
     [
       0,
       0,
       0,
-      170
-    ],
-    [
-      180,
-      85,
-      12,
-      95
-    ],
-    [
-      220,
-      130,
-      30,
-      120
+      180
     ]
   ],
-  "brightness": 0.22,
+  "brightness": 0.16,
   "cycles": 1,
-  "expires_at": "2026-12-06T22:00:00Z"
+  "expires_at": "2026-12-06T23:00:00Z"
 }
