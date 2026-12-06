@@ -1,34 +1,40 @@
 {
-  "id": "8c16fa42-7d93-4aeb-9b82-62f0d7c34a51",
-  "name": "Frosted Ruby Ribbon",
-  "pattern": "spiral",
+  "id": "b38fa125-6e91-4c7a-a4d2-8e50b93f621c",
+  "name": "Amber Frost Lantern",
+  "pattern": "wave",
   "palette": [
     [
       12,
-      25,
-      90,
-      35
+      27,
+      42,
+      8
+    ],
+    [
+      30,
+      80,
+      85,
+      40
     ],
     [
       0,
       0,
       0,
-      190
+      170
     ],
     [
-      210,
+      180,
+      85,
       12,
-      24,
-      12
+      95
     ],
     [
       220,
-      105,
-      12,
-      55
+      130,
+      30,
+      120
     ]
   ],
-  "brightness": 0.29,
+  "brightness": 0.22,
   "cycles": 1,
-  "expires_at": "2026-12-06T18:30:00Z"
+  "expires_at": "2026-12-06T22:00:00Z"
 }
