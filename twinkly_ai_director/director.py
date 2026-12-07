@@ -1,0 +1,615 @@
+"""Standalone Supervisor add-on. No HA admin token, ports, or remote code execution."""
+import base64
+import ipaddress
+import json
+import logging
+import os
+import signal
+import socket
+from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
+import uuid
+from datetime import datetime,timedelta,timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
+from urllib.error import HTTPError, URLError
+from renderer import validate,render,FPS,FRAMES
+from media import mapped_points, raster_frames
+
+FEED='https://raw.githubusercontent.com/mpuchara/HA_TWINKLY_AI/main/scenes/current.json'
+DATA=Path('/data')
+STOP=threading.Event()
+LOG=logging.getLogger('director')
+TRANSITION_FRAMES = 2 * FPS
+MAX_HOLD = timedelta(hours=24)
+RT_HTTP_TIMEOUT = 0.8
+RT_CHECK_INTERVAL = 3.0
+RT_RETRY_DELAYS = (0.15, 0.5)
+
+class RTUnavailable(RuntimeError):
+    """Transient controller communication failure, not a manual override."""
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+
+OPENER=build_opener(ProxyHandler({}),NoRedirect())
+
+def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
+    headers=dict(headers or {})
+    headers.setdefault('Accept','application/json')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.1.3')
+    if isinstance(payload,dict):
+        payload=json.dumps(payload,separators=(',',':')).encode()
+        headers['Content-Type']='application/json'
+    req=Request(url,data=payload,headers=headers,method=method)
+    with OPENER.open(req,timeout=timeout) as response:
+        body=response.read(limit+1)
+    if len(body)>limit:
+        raise ValueError('Response too large')
+    return json.loads(body)
+
+def checked_ip(value):
+    ip=ipaddress.IPv4Address(value)
+    if not any(ip in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')):
+        raise ValueError('Use a private LAN IPv4 address')
+    return str(ip)
+
+def uid(value):
+    return str(uuid.UUID(value))
+
+class Xled:
+    def __init__(self,host):
+        self.host=checked_ip(host)
+        self.base='http://'+self.host+'/xled/v1/'
+        self.token=None
+        self.expiry=0
+        self.http_timeout=25
+    def req(self,path,method='GET',data=None,headers=None):
+        h=dict(headers or {})
+        if self.token: h['X-Auth-Token']=self.token
+        LOG.log(logging.DEBUG if self.http_timeout==RT_HTTP_TIMEOUT else logging.INFO,'XLED -> %s /xled/v1/%s',method,path)
+        try:
+            result=request_json(self.base+path,method,data,h,timeout=self.http_timeout)
+        except HTTPError as exc:
+            LOG.error('XLED <- HTTP %s %s /xled/v1/%s',exc.code,method,path)
+            if path == 'movies/new' and exc.code == 400:
+                # Record only numeric application code, never auth headers or arbitrary bodies.
+                try:
+                    body=json.loads(exc.read(4096))
+                    if isinstance(body,dict) and type(body.get('code')) is int:
+                        LOG.error('Movie creation application code: %s',body['code'])
+                except (ValueError,TypeError,AttributeError,OSError):
+                    pass
+            raise
+        if not isinstance(result,dict) or result.get('code')!=1000:
+            raise RuntimeError(f'XLED {path}: code {result.get("code") if isinstance(result,dict) else "invalid"}')
+        LOG.log(logging.DEBUG if self.http_timeout==RT_HTTP_TIMEOUT else logging.INFO,'XLED <- OK %s /xled/v1/%s',method,path)
+        return result
+    def login(self):
+        self.token=None
+        self.expiry=0
+        result=self.req('login','POST',{'challenge':base64.b64encode(os.urandom(32)).decode()})
+        self.token=result['authentication_token']
+        try:
+            self.req('verify','POST',{'challenge-response':result['challenge-response']})
+        except Exception:
+            self.token=None
+            raise
+        self.expiry=time.monotonic()+max(30,int(result.get('authentication_token_expires_in',3600))-30)
+    def ensure(self):
+        if not self.token or time.monotonic()>=self.expiry: self.login()
+    def info(self):
+        return self.req('gestalt')
+    def current_movie(self):
+        # The ttls client used by HA uses movies/current. Older docs list led/movies/current.
+        paths = ('movies/current','led/movies/current')
+        cached = getattr(self,'movie_path',None)
+        if cached: paths = (cached,) + tuple(p for p in paths if p != cached)
+        for path in paths:
+            try:
+                result = self.req(path)
+            except HTTPError as exc:
+                if exc.code != 404: raise
+                continue
+            sid = uid(result['unique_id'])
+            if cached != path: LOG.info('Movie endpoint selected: /xled/v1/%s',path)
+            self.movie_path = path
+            return sid
+        raise RuntimeError('Neither current movie endpoint is available; no movie writes allowed')
+    def fingerprint(self):
+        mode=self.req('led/mode')['mode']
+        if mode=='off': return ['off']
+        brightness=self.req('led/out/brightness')
+        detail=None
+        if mode=='movie': detail=self.current_movie()
+        elif mode=='effect':
+            effect=self.req('led/effects/current')
+            detail=effect.get('effect_id',effect.get('unique_id'))
+            if detail is None: raise RuntimeError('Current effect not identifiable; paused')
+        elif mode=='color':
+            color=self.req('led/color')
+            detail={k:color[k] for k in sorted(color) if k!='code'}
+        if brightness.get('mode')=='enabled' and brightness.get('value')==0:
+            return ['off']
+        return [mode,detail,brightness.get('mode'),brightness.get('value')]
+    def guarded(self,expected):
+        if STOP.is_set() or self.fingerprint()!=expected or expected[0]=='off':
+            raise RuntimeError('Manual override, shutdown or lights off; paused')
+    def apply_static(self,scene,expected):
+        # The documented color endpoint takes RGB, not independent RGBW.
+        # Approximate W by mixing it into all three channels and normalize.
+        r,g,b,w=scene['palette'][0]
+        mixed=[r+w,g+w,b+w]
+        divisor=max(255,max(mixed))
+        target=dict(zip(('red','green','blue'),[round(v*255/divisor*scene['brightness']) for v in mixed]))
+        self.guarded(expected)
+        self.req('led/color','POST',target)
+        current=self.fingerprint()
+        if expected[0]!='color' and current[0]!='color':
+            self.guarded(expected)
+            self.req('led/mode','POST',{'mode':'color'})
+        confirmed=self.fingerprint()
+        if (confirmed[0]!='color' or confirmed[2:]!=expected[2:] or
+            not isinstance(confirmed[1],dict) or any(type(confirmed[1].get(k)) is not int or abs(confirmed[1][k]-v)>3 for k,v in target.items())):
+            raise RuntimeError('Static color not confirmed, or brightness changed; paused')
+        LOG.info('Static color confirmed via led/color; RGB approximation=%s, global brightness unchanged',target)
+        return confirmed
+    def apply(self,scene,expected,known):
+        validate(scene)
+        info=self.info(); n=int(info['number_of_led'])
+        if info.get('led_profile')!='RGBW' or not 1<=n<=1200:
+            raise RuntimeError('Unsupported RGBW controller')
+        if scene['pattern'] in ('wave','spiral') and all(c==scene['palette'][0] for c in scene['palette']):
+            return self.apply_static(scene,expected)
+        self.current_movie()  # Confirm readable selection endpoint before allocating a slot.
+        movies=self.req('movies'); entries=movies['movies']; sid=uid(scene['id'])
+        def find(rows):
+            for m in rows:
+                try:
+                    if uid(m['unique_id'])==sid: return m
+                except (KeyError,ValueError,TypeError): pass
+            return None
+        match=find(entries)
+        if match is not None and sid not in known:
+            raise RuntimeError('Movie ID already exists but was not confirmed locally; refusing uncertain upload')
+        if match is None:
+            if len(entries)>=16 or int(movies['available_frames'])<FRAMES:
+                raise RuntimeError('Movie memory full; no existing movies deleted')
+            try:
+                layout=self.req('led/layout/full')
+                LOG.info('Layout: %s coordinates for %s LEDs',len(layout.get('coordinates',[])),n)
+            except Exception:
+                layout={}; LOG.warning('No readable layout; using LED index')
+            raw=render(scene,layout,n)
+            self.guarded(expected)
+            payload={'name':scene['name'],'unique_id':sid,'descriptor_type':'rgbw_raw','leds_per_frame':n,'frames_number':FRAMES,'fps':FPS}
+            LOG.info('Movie creation parameters: %s; existing movie formats: %s; free frames: %s',payload,
+                [{k:m.get(k) for k in ('descriptor_type','leds_per_frame','frames_number','fps')} for m in entries],movies['available_frames'])
+            self.req('movies/new','POST',payload)
+            self.req('movies/full','POST',raw,{'Content-Type':'application/octet-stream'})
+            match=find(self.req('movies')['movies'])
+        if match is None: raise RuntimeError('New movie not listed by controller')
+        self.guarded(expected)
+        self.req(self.movie_path,'POST',{'id':int(match['id'])})
+        if expected[0]!='movie':
+            after=self.fingerprint()
+            if after[:2]!=['movie',sid]:
+                self.guarded(expected)
+                self.req('led/mode','POST',{'mode':'movie'})
+        confirmed=self.fingerprint()
+        if confirmed[:2]!=['movie',sid]: raise RuntimeError('Movie selection not confirmed')
+        return confirmed
+
+def load_state(host):
+    path=DATA/'director-state.json'
+    if not path.exists(): return {'host':host,'known':[],'baseline':None,'last_id':None}
+    s=json.loads(path.read_text())
+    if s.get('host')!=host: return {'host':host,'known':[],'baseline':None,'last_id':None}
+    return s
+
+def save_state(s):
+    tmp=DATA/'director-state.tmp'; tmp.write_text(json.dumps(s)); os.replace(tmp,DATA/'director-state.json')
+
+def remember(s,scene,baseline):
+    sid=uid(scene['id'])
+    s['known']=list(dict.fromkeys(s['known']+[sid]))[-128:]
+    s['last_id']=sid; s['baseline']=baseline
+    save_state(s)
+    LOG.info('CONFIRMED %s: %s (%s)', 'color' if baseline[0]=='color' else 'movie',scene['name'],sid)
+
+def test_scene():
+    return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
+
+def fetch_scene():
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.1.3'},limit=270336)
+    if s=={}: return None
+    try: return validate(s)
+    except (TypeError,ValueError,AttributeError):
+        LOG.info('Ignored invalid or expired scene'); return None
+
+def probe(x):
+    """Authenticated capability probe: no lighting, movie, or network writes."""
+    try:
+        v=x.req('fw/version')
+        LOG.info('Firmware version: %s',v.get('version','unknown'))
+    except Exception as exc:
+        LOG.warning('Firmware version unavailable: %s',type(exc).__name__)
+    x.ensure()
+    LOG.info('Authenticated probe: login/verify completed; no lighting writes')
+    for path in ('led/mode','led/out/brightness','led/color','led/effects/current','movies/current','led/movies/current','movies','led/layout/full'):
+        try:
+            data=x.req(path)
+            if path=='led/mode': LOG.info('Current mode: %s',data.get('mode'))
+            elif path=='led/out/brightness': LOG.info('Brightness: mode=%s value=%s',data.get('mode'),data.get('value'))
+            elif path in ('movies/current','led/movies/current'): LOG.info('Movie selection endpoint available: %s; id=%s',path,data.get('id'))
+            elif path=='movies': LOG.info('Movie count=%s available_frames=%s',len(data.get('movies',[])),data.get('available_frames'))
+            elif path=='led/layout/full': LOG.info('Layout coordinates=%s',len(data.get('coordinates',[])))
+        except HTTPError as exc:
+            if exc.code in (401,403): raise
+            LOG.warning('Probe endpoint %s unavailable (HTTP %s)',path,exc.code)
+        except Exception as exc:
+            LOG.warning('Probe endpoint %s failed: %s',path,type(exc).__name__)
+    LOG.info('Probe complete; no lighting writes sent. Review endpoint status before using test/auto.')
+
+def arm_auto(state, baseline):
+    """Explicit mode=auto allows first adoption, not automatic re-arming."""
+    if baseline[0] not in ('movie','color','effect'):
+        raise RuntimeError('Auto requires an already lit tree in movie, color or effect mode')
+    if state['baseline'] is None:
+        if state['known'] or state['last_id'] is not None:
+            raise RuntimeError('Incomplete prior state; refusing to re-arm automatically')
+        state['baseline'] = baseline
+        save_state(state)
+        LOG.info('Auto armed on first explicit auto start; existing lighting adopted as baseline. No test movie required.')
+    elif baseline != state['baseline']:
+        raise RuntimeError('Auto paused: manual override or changed brightness since previous baseline; no automatic re-arming')
+
+def rt_packets(token, frame):
+    """XLED generation II v3: 900-byte fragments, WRGB pixels."""
+    key=base64.b64decode(token,validate=True)
+    if len(key)!=8 or not frame or len(frame)%4 or len(frame)>4800:
+        raise ValueError('Invalid RT token or RGBW frame length')
+    return [b'\x03'+key+b'\x00\x00'+bytes([i//900])+frame[i:i+900] for i in range(0,len(frame),900)]
+
+
+def rt_scene():
+    return {'id':str(uuid.uuid4()),'name':'Ruby Emerald Gold','pattern':'wave',
+            'palette':[[255,0,0,0],[0,150,20,0],[200,100,0,30]],
+            'brightness':0.30,'cycles':1,
+            'expires_at':(datetime.now(timezone.utc)+timedelta(minutes=2)).isoformat()}
+
+
+def rt_check(x, expected):
+    """Retry transient read failures; never write a mode to recover a manual override."""
+    for attempt in range(len(RT_RETRY_DELAYS)+1):
+        if STOP.is_set(): raise RuntimeError('Shutdown requested')
+        try:
+            try:
+                x.ensure(); actual=x.fingerprint()
+            except HTTPError as exc:
+                if exc.code!=401: raise
+                LOG.warning('RT authentication lost; renewing session (another client may be logged in)')
+                x.login(); actual=x.fingerprint()
+        except (URLError, TimeoutError, OSError) as exc:
+            if isinstance(exc,HTTPError) and exc.code not in (401,408,429,500,502,503,504):
+                raise
+            if attempt==len(RT_RETRY_DELAYS):
+                raise RTUnavailable('RT controller unavailable after bounded retries') from exc
+            LOG.warning('RT state read failed (%s); retry %s/%s; no mode writes',type(exc).__name__,attempt+1,len(RT_RETRY_DELAYS))
+            if STOP.wait(RT_RETRY_DELAYS[attempt]): raise RuntimeError('Shutdown requested')
+            continue
+        if actual!=expected or actual[0]=='off':
+            LOG.warning('RT state changed: expected mode=%s brightness=%s; actual mode=%s brightness=%s',
+                expected[0],expected[2:],actual[0],actual[2:])
+            raise RuntimeError('Manual override, RT fallback or lights off; RT stopped')
+        if attempt:
+            LOG.info('RT control read recovered; continuing with current session')
+        return
+
+def rt_frames(scene, layout, n, check_expiry=True):
+    validate(scene,check_expiry)
+    mapped_points(layout,n)
+    if scene['pattern']=='media':
+        frames=raster_frames(scene,layout,n)
+        LOG.info('Raster media mapped: %s frames, %s LEDs, projection=%s',len(frames),n,scene['projection'])
+        return frames
+    raw=render(scene,layout,n)
+    size=n*4
+    if len(raw)!=FRAMES*size: raise RuntimeError('Invalid rendered frame length')
+    return [raw[i:i+size] for i in range(0,len(raw),size)]
+
+
+def frame_stats(frames,n,label):
+    if not frames or any(len(f)!=4*n for f in frames):
+        raise ValueError('Invalid RGBW frame length')
+    counts=[len(set(f[i:i+4] for i in range(0,len(f),4))) for f in frames]
+    LOG.info('Frame diagnostics %s: WRGB bytes=%s frames=%s unique colors min/max=%s/%s samples=%s',label,4*n,len(frames),min(counts),max(counts),[list(frames[0][4*i:4*i+4]) for i in range(0,n,max(1,n//6))])
+    LOG.info('RT fragments payload sizes=%s', [min(900,4*n-i) for i in range(0,4*n,900)])
+    return frames
+
+
+def diagnostic_frames(mode,layout,n):
+    palette=[(0,20,0,0),(0,0,20,0),(0,0,0,20),(20,0,0,0),(0,20,12,0),(0,0,12,20)]
+    if mode=='rt_channels':
+        return [bytes(c)*n for c in palette[:4] for _ in range(8*8)]
+    if mode=='rt_index':
+        return [b''.join(bytes(palette[min(5,i*6//n)]) for i in range(n))]
+    points=mapped_points(layout,n)
+    if mode=='rt_spatial':
+        return [b''.join(bytes(palette[0] if y>=2/3 else palette[4] if y>=1/3 else palette[1]) for x,y,z in points)]
+    if mode=='rt_gif':
+        return raster_frames(local_recovery_scene(),layout,n)
+    raise ValueError('Unknown RT diagnostic')
+
+
+def expiry(scene):
+    return datetime.fromisoformat(scene['expires_at'].replace('Z','+00:00'))
+
+
+def playback_allowed(scene, now, test=False):
+    # Expiry governs admission; a running scene may continue over a feed gap.
+    return now < expiry(scene) + (timedelta(0) if test else MAX_HOLD)
+
+
+def blend_frame(previous, target, step, count=TRANSITION_FRAMES):
+    if len(previous)!=len(target) or count<1 or not 1<=step<=count:
+        raise ValueError('Invalid crossfade')
+    if step==count: return target
+    t=step/count
+    t=t*t*(3-2*t)
+    return bytes(round(a+(b-a)*t) for a,b in zip(previous,target))
+
+
+def brightness_cap(now):
+    hour=now.astimezone(ZoneInfo('Europe/Warsaw')).hour
+    return .30 if 7<=hour<17 else .20 if 17<=hour<23 else .08
+
+
+def scale_frame(frame, gain):
+    if gain>=1: return frame
+    return frame.translate(bytes(round(i*gain) for i in range(256)))
+
+
+def spatially_varied(frames):
+    # Reject uniform output even at the overnight brightness limit.
+    return sum(len(set(f[i:i+4] for i in range(0,len(f),4)))>=2 for f in frames)*2>=len(frames)
+
+
+def checked_frames(scene, layout, n, check_expiry=True):
+    frames=frame_stats(rt_frames(scene,layout,n,check_expiry),n,scene['name'])
+    night_gain=min(1,.08/scene['brightness'])
+    night=[scale_frame(f,night_gain) for f in frames]
+    if not spatially_varied(frames) or not spatially_varied(night):
+        raise ValueError('Scene rejected: uniform spatial output at requested or night brightness')
+    return frames
+
+
+def prepare_candidate(current_id, layout, n):
+    # Download AND decode on a background worker; do not interrupt live UDP.
+    candidate=fetch_scene()
+    if not candidate or candidate['id']==current_id:
+        return None
+    frames=checked_frames(candidate,layout,n)
+    validate(candidate)
+    return candidate,frames
+
+
+def cache_scene(scene):
+    # Cache only the declarative public scene, not coordinates or credentials.
+    try:
+        path=DATA/'rt_last_scene.json'; tmp=path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(scene,separators=(',',':')))
+        os.replace(tmp,path)
+    except OSError as exc:
+        LOG.warning('RT cache write failed: %s',type(exc).__name__)
+
+
+def cached_candidate(layout,n):
+    try:
+        path=DATA/'rt_last_scene.json'
+        if path.stat().st_size>270336: raise ValueError('Cache too large')
+        scene=validate(json.loads(path.read_text()),False)
+        now=datetime.now(timezone.utc)
+        if not playback_allowed(scene,now) or expiry(scene)>now+timedelta(hours=6):
+            raise ValueError('Cache outside permitted age')
+        return scene,checked_frames(scene,layout,n,False)
+    except FileNotFoundError:
+        return None
+    except Exception as exc:
+        LOG.warning('RT cache rejected: %s',type(exc).__name__)
+        return None
+
+
+def local_recovery_scene():
+    # Same moving blue band as the hardware-tested 1.1.2 rt_gif.
+    import io
+    from PIL import Image
+    images=[]
+    for k in range(64):
+        im=Image.new('RGB',(24,40)); im.putdata([(0,0,round(10+220*max(0,1-abs(((y/39-k/64+.5)%1)-.5)*5))) for y in range(40) for x in range(24)]); images.append(im)
+    buf=io.BytesIO(); images[0].save(buf,format='GIF',save_all=True,append_images=images[1:],duration=125,loop=0)
+    return {'id':str(uuid.uuid4()),'name':'Blue Ribbon Recovery','pattern':'media',
+            'media_b64':base64.b64encode(buf.getvalue()).decode(),'projection':'xy','flip_y':True,
+            'white_channel':True,'brightness':.30,
+            'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
+
+
+def recover_rt(x,expected):
+    # Never re-enter RT from movie/off: indistinguishable from user override.
+    for attempt in range(3):
+        try:
+            rt_check(x,expected)
+            if attempt: LOG.info('RT control connection recovered')
+            return
+        except RTUnavailable:
+            if attempt==2 or STOP.wait(.25): raise
+            LOG.warning('RT connection interrupted; retrying read only')
+
+
+def stream_rt(x, info, poll, test=False, diagnostic=None):
+    """Explicit RT opt-in; local looping, bounded grace period, soft transitions."""
+    n=int(info['number_of_led'])
+    if info.get('led_profile')!='RGBW' or not 1<=n<=1200:
+        raise RuntimeError('RT requires a supported RGBW controller')
+    x.ensure()
+    version=x.req('fw/version').get('version','0.0.0')
+    if tuple(int(a) for a in version.split('.')[:3])<(2,4,14):
+        raise RuntimeError('RT v3 requires firmware 2.4.14 or newer')
+    before=x.fingerprint()
+    LOG.info('RT startup controller mode=%s brightness=%s',before[0],before[2:])
+    if before[0] not in ('movie','color','effect','rt'):
+        raise RuntimeError('RT requires an already lit tree; off or unsupported mode left unchanged')
+    if before[0]=='rt':
+        LOG.info('Resuming existing RT mode without mode write; only one RT controller may run')
+    layout={} if diagnostic in ('rt_channels','rt_index') else x.req('led/layout/full')
+    points = [] if not layout else mapped_points(layout,n)
+    LOG.info('Spatial map: unique XY=%s/%s; depth=%s; synthesized=%s', len(set((x,y) for x,y,z in points)), n, len(set(z for x,y,z in points))>1, bool(layout.get('synthesized')))
+    LOG.info('Mapped LEDs: %s; source=%s; RT feed=%s',n,layout.get('source','unknown'),FEED)
+    continuous_gif=diagnostic=='rt_gif'
+    local=False
+    fallback=None
+    if not test or continuous_gif:
+        fallback_scene=local_recovery_scene()
+        fallback=(fallback_scene,checked_frames(fallback_scene,layout,n))
+    if continuous_gif:
+        scene,frames=fallback; local=True
+    elif test:
+        scene=rt_scene(); frames=diagnostic_frames(diagnostic,layout,n) if diagnostic else rt_frames(scene,layout,n)
+        frame_stats(frames,n,diagnostic or 'rt_test')
+    else:
+        # Start immediately from last good cache or tested local animation.
+        # Feed polling begins on the background worker after entering RT.
+        prepared=cached_candidate(layout,n)
+        if prepared:
+            scene,frames=prepared
+            LOG.info('Starting from last accepted cached scene')
+        else:
+            scene,frames=fallback; local=True
+            LOG.info('Starting from local moving blue ribbon while waiting for feed')
+    if STOP.is_set(): return
+    rt_check(x,before)
+    validate(scene,check_expiry=not (not test and not local))
+    if before[0]!='rt':
+        x.req('led/mode','POST',{'mode':'rt'})
+    expected=['rt',None,*before[2:]]
+    x.http_timeout=RT_HTTP_TIMEOUT
+    start=time.monotonic(); next_frame=start; next_check=start+RT_CHECK_INTERVAL; next_poll=start
+    frame_idx=0; future=None; end=start+60 if test and not continuous_gif else float('inf')
+    last_frame=None; transition_from=None; transition_step=0; hold_logged=False; next_status=start+60
+    LOG.info('RT start: %s | %s independent RGBW LEDs | %s FPS',scene['name'],n,FPS)
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock, ThreadPoolExecutor(max_workers=1) as pool:
+        sock.settimeout(1)
+        while not STOP.is_set() and time.monotonic()<end:
+            now=time.monotonic(); wall=datetime.now(timezone.utc)
+            if not local and not playback_allowed(scene,wall,test):
+                if test: break
+                scene,frames=fallback; local=True; frame_idx=0
+                transition_from=last_frame; transition_step=0
+                LOG.info('Cached scene grace elapsed; switching to local ribbon')
+            if not test and not local and wall>=expiry(scene) and not hold_logged:
+                LOG.info('Scene expired for new admission; keeping current loop while awaiting fresh scene (max 24h grace)')
+                hold_logged=True
+            if now>=next_check:
+                recover_rt(x,expected)
+                next_check=time.monotonic()+RT_CHECK_INTERVAL
+            if not test and now>=next_poll and future is None:
+                future=pool.submit(prepare_candidate,scene['id'],layout,n); next_poll=now+poll
+            if future is not None and future.done():
+                try: prepared=future.result()
+                except Exception as exc:
+                    LOG.warning('Rejected new scene or feed unavailable: %s: %s',type(exc).__name__,str(exc) if isinstance(exc,ValueError) else 'read failed'); prepared=None
+                future=None
+                if prepared:
+                    candidate,new_frames=prepared
+                    try: validate(candidate)
+                    except (ValueError,TypeError):
+                        LOG.warning('Candidate expired before switch')
+                    else:
+                        recover_rt(x,expected)
+                        transition_from=last_frame; transition_step=0
+                        frames,scene,frame_idx=new_frames,candidate,0
+                        hold_logged=False; local=False
+                        cache_scene(scene)
+                        LOG.info('RT scene changed: %s | 2s crossfade | UDP delivery not acknowledged',scene['name'])
+            if STOP.is_set(): break
+            target=frames[frame_idx]
+            if not test or continuous_gif:
+                target=scale_frame(target,min(1,brightness_cap(wall)/scene['brightness']))
+            if transition_from is not None:
+                transition_step+=1
+                target=blend_frame(transition_from,target,transition_step)
+                if transition_step==TRANSITION_FRAMES: transition_from=None
+            for packet in rt_packets(x.token,target):
+                if STOP.is_set(): break
+                try:
+                    sock.sendto(packet,(x.host,7777))
+                except OSError:
+                    LOG.warning('RT UDP send failed; checking controller before retry')
+                    recover_rt(x,expected)
+                    break
+            last_frame=target
+            frame_idx=(frame_idx+1)%len(frames)
+            if now>=next_status:
+                LOG.info('RT active: %s | controller mode/brightness checked | no pixel acknowledgement',scene['name'])
+                next_status=now+60
+            next_frame=max(next_frame+1/FPS,time.monotonic())
+            STOP.wait(max(0,next_frame-time.monotonic()))
+    LOG.info('RT stopped; no forced restoration. Device may revert to previous movie.')
+
+
+def run():
+    cfg=json.loads((DATA/'options.json').read_text()); host=checked_ip(cfg['twinkly_ip']); mode=cfg['mode']; poll=int(cfg['poll_seconds'])
+    if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif') or not 60<=poll<=600: raise ValueError('Invalid options')
+    x=Xled(host); LOG.info('Twinkly AI Director 1.1.3 | mode=%s',mode)
+    info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
+    if mode=='diagnostic':
+        LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')
+        return
+    if info.get('led_profile')!='RGBW': raise RuntimeError('Expected RGBW device')
+    if mode=='probe':
+        probe(x)
+        return
+    if mode in ('rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif'):
+        stream_rt(x,info,poll,test=mode!='rt_auto',diagnostic=mode if mode in ('rt_channels','rt_index','rt_spatial','rt_gif') else None)
+        return
+    state=load_state(host)
+    x.ensure(); baseline=x.fingerprint()
+    if baseline[0]=='off': raise RuntimeError('Tree is off. Turn on manually, then restart add-on.')
+    if mode=='test':
+        if baseline[0] not in ('movie','color','effect'): raise RuntimeError('Choose a normal color, effect or movie first')
+        scene=test_scene(); result=x.apply(scene,baseline,state['known']); remember(state,scene,result)
+        LOG.info('Test complete. Check physical tree and standard HA controls. Set mode=auto and restart only if satisfied.')
+        return
+    arm_auto(state, baseline)
+    LOG.info('Auto armed; polling %s every %s seconds',FEED,poll)
+    while not STOP.is_set():
+        # Read feed first. Do not retry mutating operations automatically.
+        try: scene=fetch_scene()
+        except Exception as exc:
+            LOG.warning('GitHub scene feed unavailable: %s',exc); scene=None
+        if not STOP.is_set() and scene and uid(scene['id'])!=state['last_id']:
+            x.ensure()
+            try: x.guarded(state['baseline'])
+            except HTTPError as exc:
+                if exc.code not in (401,403): raise
+                x.login(); x.guarded(state['baseline'])
+            if scene['pattern']=='media':
+                LOG.info('Media scene needs rt_auto; no lighting writes')
+            else:
+                result=x.apply(scene,state['baseline'],state['known']); remember(state,scene,result)
+        STOP.wait(poll)
+
+def main():
+    logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
+    for sig in (signal.SIGTERM,signal.SIGINT): signal.signal(sig,lambda *_:STOP.set())
+    try: run()
+    except Exception as exc:
+        LOG.error('PAUSED: %s: %s',type(exc).__name__,exc)
+        LOG.error('No further commands will be sent. Check configuration and restart manually.')
+    while not STOP.wait(60): pass
+
+if __name__=='__main__': main()

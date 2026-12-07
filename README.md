@@ -1,48 +1,63 @@
-# Twinkly AI Director
+# Twinkly AI Director — 1.1.3
 
-## Local Supervisor add-on (Samba), 1.1.x
+Local, spatial animation playback for Twinkly RGBW lights in Home Assistant. The app uses the existing photographic map, renders frames locally and streams them over XLED RT. It can play the shared, externally generated AI scene feed or a built-in animation. No OpenAI API key or inbound internet access is required.
 
-The local add-on is distinct from the legacy HACS integration documented below. It streams individual LED frames over XLED RT, using the public declarative scene feed. Hardware tested: Twinkly 600 RGBW, family AB.
+**Recommended:** Home Assistant OS / Supervisor app (formerly add-on). The older HACS integration is separate and is not version 1.1.3.
 
-### Installation and diagnostics
-Stop the existing local add-on, replace its files with the matching Samba package, refresh the add-on store, rebuild and start. Preserve local configuration. Do not publish controller IP, credentials or layout.
-
-| Mode | Expected result | Hardware status |
-|---|---|---|
-| rt_index | Six groups of 100 LEDs | Grouped colors observed |
-| rt_spatial | Red top, yellow middle, green bottom | Confirmed |
-| rt_gif | Moving blue horizontal band | Pending explicit confirmation |
-| rt_channels | Sequential RGBW channels | Pending |
-| rt_auto | Scene feed animation | Known issue: uniform frames |
-
-Diagnostic modes in 1.1.2 may stop after 60 seconds; the controller can then resume its previous movie. Start with the tree already lit; avoid simultaneous RT clients. Version 1.1.2 resumes existing RT mode.
-
-### Hardware findings (2026-12-07)
-The original photographic layout returned 600 unique XY positions, depth present, synthesized=false. Spatial test generated three colors and the user confirmed correct vertical bands. Index test generated six colors. Frames are 2400 WRGB bytes; logged UDP payload fragments are 900/900/600 bytes. UDP has no pixel acknowledgement. Silent Frost Candle in rt_auto generated 48 frames with one unique color per frame; root cause remains open (source, decoding, mapping or brightness quantization). Do not treat successful HTTP responses as proof of visual playback.
-
-### Next steps
-Verify rt_gif and rt_channels; compare source raster, mapped pixels and brightness-scaled output; reject unintended uniform scenes and retain a known-good spatial fallback. These are planned changes, not released fixes.
-
-See [release packages](releases/) for available archives. The legacy HACS integration is separate and does not provide the same RT diagnostic modes.
-
-## Legacy HACS integration — 0.1.0 (experimental)
-
-Custom integration for Home Assistant, not a Supervisor add-on. Uses the existing Twinkly light as an on/off guard and generates new 600-LED (or other supported RGBW counts) movies locally via the unofficial XLED API. No OpenAI API key, inbound port, or HA token required.
+[![Add repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fmpuchara%2FHA_TWINKLY_AI)
 
 ## Installation
-1. HACS > three dots > Custom repositories > add https://github.com/mpuchara/HA_TWINKLY_AI as **Integration** > Download. If HACS does not offer a version, download the source ZIP from GitHub and copy custom_components/twinkly_ai into /config/custom_components/.
-2. Restart HA. Settings > Devices & services > Add integration > Twinkly AI Director. Enter your private IPv4 address and existing light entity ID. The IP and entity are stored only in HA.
-3. Turn on the tree manually. Developer tools > Actions > twinkly_ai.test_animation. Check the persistent notification and the physical lights.
-4. Only after a successful test, run twinkly_ai.enable_ai if you want autonomous changes. Run twinkly_ai.disable_ai to stop. After a HA restart repeat the test and enable steps. The test allocates one movie slot each time.
+
+### Option A — Home Assistant app store (recommended)
+
+1. In Home Assistant OS, go to **Settings → Apps → Install app** (older versions: Settings → Add-ons → Add-on Store).
+2. Open the top-right menu → Repositories and add:
+   `https://github.com/mpuchara/HA_TWINKLY_AI`
+   Alternatively use the My Home Assistant button above.
+3. Find **Twinkly AI Director** and install. The Supervisor builds the Docker image locally; no Samba or HACS is needed.
+4. Open Configuration, enter your own private LAN IPv4 address of the Twinkly controller and set mode to diagnostic. Save, start and check the log.
+5. Turn the lights on in the official app, select a normal movie/effect, then close that app. Stop conflicting automations. Use rt_spatial for a 60-second test, then rt_gif for continuous local playback or rt_auto for the shared scene feed. Save and restart after changing mode.
+
+Example options (replace the example IP):
+
+```yaml
+twinkly_ip: "192.168.1.100"
+mode: rt_auto
+poll_seconds: 120
+```
+
+For updates, refresh the app store and use Update when a new version appears. Back up your settings first. A local Samba installation and the repository installation are separate instances: stop the old one before starting the new one and re-enter its options. Do not run both.
+
+### Option B — Samba / manual installation
+
+Download [Twinkly AI Director 1.1.3 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.1.3_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
+
+## Compatibility and features
+
+- Home Assistant OS / Supervisor; aarch64 and amd64. HA Container does not support Supervisor apps.
+- RGBW lights, 1–1200 LEDs; RT requires firmware 2.4.14 or later and a complete spatial map for mapped modes. Other RGB/RGB+W variants are not claimed to work. A 600-LED RGBW Gen 2 controller was used in hardware tests of 1.1.2.
+- Existing photographic 2D/3D layout; XY and cylindrical projection (requires depth). 8 FPS RT streaming, WRGB output.
+- Continuous rt_gif and rt_auto, two-second transitions, validated local cache and a built-in fallback. Rejected/unavailable feed does not intentionally stop the animation.
+- Local brightness ceiling based on Europe/Warsaw: 30% 07:00–17:00, 20% 17:00–23:00, 8% 23:00–07:00. No global brightness write.
+- No forced power-on, remote code execution or network configuration changes. Manual mode/brightness changes stop RT; restart manually when desired.
+- See [app documentation](twinkly_ai_director/DOCS.md) and [changelog](twinkly_ai_director/CHANGELOG.md).
 
 ## Scene feed
-The fixed public file scenes/current.json is a read-only outbound HTTPS feed. Anyone can read it; only trusted repository writers should have write access. Never put passwords, IP addresses, names of residents, occupancy or other private information in the feed. A scheduled ChatGPT task can write a new declarative scene using its GitHub connector, if it has access at execution time. Example schema (replace UUID and expiry each time; expiry UTC 1–6 hours ahead):
-```json
-{"id":"5019efc2-2484-4a2d-b1ab-40df59653986","name":"Golden Snow","pattern":"snow","palette":[[5,15,65,20],[180,115,15,40],[0,0,0,220]],"brightness":0.3,"cycles":1,"expires_at":"2026-12-06T21:00:00Z"}
-```
-Patterns: wave, snow, spiral, sparkle, breathing. Palette is RGBW (2–5 colors); brightness 0.05–0.35, cycles 1–2. Fixed 48 frames at 8 FPS. The controller's layout is read if available; otherwise LED index is used. RGBW output is converted to WRGB bytes. The local integration reads the feed every two minutes while enabled; it never executes remote code.
 
-## Limitations
-Experimental; not tested on physical hardware or a running HA instance. Requires multi-movie firmware and free capacity. Each distinct scene consumes a movie slot/48 frames. No automatic deletion; when full the integration pauses. Clear unwanted movies manually using supported Twinkly tools only if you intend to delete them. No automatic off/on, no network configuration writes, no global brightness changes. Manual changes are checked against mode, movie and brightness when a fresh scene arrives; races and changes made and reversed between checks cannot be fully detected. AI is disabled on restart. The XLED login may invalidate a token used by another app; test coexistence with the built-in HA integration before enabling AI. No delivery acknowledgement is sent to GitHub; local HA notification confirms only what the controller reports, not visual appearance. Public feed access is opt-in; use a private authenticated feed in a later version if needed.
+[scenes/current.json](scenes/current.json) is a public, read-only-from-the-app HTTPS feed. The external publisher may replace it with a new scene. This app does not itself generate AI animations; installation does not create an AI automation or guarantee a publishing schedule. The current feed URL is fixed in source. All installations using rt_auto receive the same public scene, mapped locally to their own lights. Do not place IP addresses, mapping coordinates, credentials or other private information in the feed.
+
+The strict JSON schema supports media (base64 GIF/PNG/WebP; max 192 KiB decoded, max 256×256, up to 240 frames; projection xy or cylinder, flip_y, white_channel) or procedural patterns (wave, snow, spiral, sparkle, breathing; RGBW palette of 2–5 colors, cycles 1–2). Both require id, ASCII name (1–24 characters), brightness (0.05–0.35), pattern and expires_at (UTC, no more than six hours ahead). Uniform spatial output, including at the overnight brightness limit, is rejected by rt_auto.
+
+## Tests and limitations
+
+Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. All 14 local tests passed, including simulated playback beyond 60 seconds and fallback/recovery. The source matches the previously distributed 1.1.3 package. Supervisor store installation/build and physical 1.1.3 playback have not yet been verified. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
+
+## Instalacja po polsku
+
+**Ustawienia → Aplikacje/Dodatki → Zainstaluj aplikację/Sklep dodatków → ⋮ → Repozytoria.** Dodaj adres tego repozytorium lub kliknij przycisk My Home Assistant na górze. Zainstaluj Twinkly AI Director. W konfiguracji podaj adres IP własnego sterownika. Zacznij od diagnostic i rt_spatial, a następnie wybierz rt_auto lub rt_gif. Uruchom lampki wcześniej w aplikacji Twinkly i nie używaj dwóch sterowników RT jednocześnie. W razie migracji z Samby zatrzymaj poprzednią instancję. Alternatywnie użyj paczki ZIP z katalogu releases.
+
+## Legacy HACS integration
+
+The historical 0.1.0 integration remains under custom_components/twinkly_ai. It uses movie uploads rather than the current continuous RT app. It is not updated to 1.1.3 and should not control the same lights concurrently. See [legacy installation notes](docs/legacy-hacs.md).
 
 Protocol reference: https://xled-docs.readthedocs.io/en/latest/rest_api.html
