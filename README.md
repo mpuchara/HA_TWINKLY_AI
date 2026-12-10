@@ -30,7 +30,7 @@ For updates, refresh the app store and use Update when a new version appears. Ba
 
 ### Option B — Samba / manual installation
 
-Download [Twinkly AI Director 1.1.3 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.1.3_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
+Download [Twinkly AI Director 1.1.4 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.1.4_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
 
 ## Compatibility and features
 
@@ -50,7 +50,7 @@ The strict JSON schema supports media (base64 GIF/PNG/WebP; max 192 KiB decoded,
 
 ## Tests and limitations
 
-Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. The 1.1.4 source adds a brightness regression test; run the suite locally. Supervisor store installation/build and physical 1.1.4 playback have not yet been verified. The older Samba ZIP is 1.1.3, not 1.1.4. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
+Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. The 1.1.4 source adds a brightness regression test; run the suite locally. Supervisor store installation/build and physical 1.1.4 playback have not yet been verified. The 1.1.4 Samba ZIP contains the current add-on source and regression tests. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
 
 ## Instalacja po polsku
 
