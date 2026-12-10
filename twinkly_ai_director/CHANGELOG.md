@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.5 — 25 FPS RT
+
+- 25 FPS (40 ms) RT playback, 150 procedural frames per six-second loop and 200 frames for the eight-second local ribbon.
+- Preserve source GIF timing; accept up to 480 source frames and 750 playback frames (30 s), within existing media byte limit.
+- Two-second transitions now use 50 frames; diagnostic duration preserved.
+- Daytime brightness ceiling 100% until 22:00, evening 23% until 23:00, night 10%; global brightness untouched.
+- Added timing regression coverage; Supervisor build and physical 25 FPS operation not verified.
+
 ## 1.1.4 — Daytime brightness
 
 - Accept scene brightness up to 100%; daytime cap 100%, evening cap 23%, overnight cap 10% (Europe/Warsaw).

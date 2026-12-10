@@ -1,4 +1,4 @@
-# Twinkly AI Director — 1.1.4
+# Twinkly AI Director — 1.1.5
 
 Local, spatial animation playback for Twinkly RGBW lights in Home Assistant. The app uses the existing photographic map, renders frames locally and streams them over XLED RT. It can play the shared, externally generated AI scene feed or a built-in animation. No OpenAI API key or inbound internet access is required.
 
@@ -30,15 +30,15 @@ For updates, refresh the app store and use Update when a new version appears. Ba
 
 ### Option B — Samba / manual installation
 
-Download [Twinkly AI Director 1.1.4 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.1.4_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
+Download [Twinkly AI Director 1.1.5 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.1.5_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
 
 ## Compatibility and features
 
 - Home Assistant OS / Supervisor; aarch64 and amd64. HA Container does not support Supervisor apps.
 - RGBW lights, 1–1200 LEDs; RT requires firmware 2.4.14 or later and a complete spatial map for mapped modes. Other RGB/RGB+W variants are not claimed to work. A 600-LED RGBW Gen 2 controller was used in hardware tests of 1.1.2.
-- Existing photographic 2D/3D layout; XY and cylindrical projection (requires depth). 8 FPS RT streaming, WRGB output.
+- Existing photographic 2D/3D layout; XY and cylindrical projection (requires depth). 25 FPS RT streaming, WRGB output.
 - Continuous rt_gif and rt_auto, two-second transitions, validated local cache and a built-in fallback. Rejected/unavailable feed does not intentionally stop the animation.
-- Local brightness ceiling based on Europe/Warsaw: 100% 07:00–17:00, 23% 17:00–23:00, 10% 23:00–07:00. No global brightness write.
+- Local brightness ceiling based on Europe/Warsaw: 100% 07:00–22:00, 23% 22:00–23:00, 10% 23:00–07:00. No global brightness write.
 - No forced power-on, remote code execution or network configuration changes. Manual mode/brightness changes stop RT; restart manually when desired.
 - See [app documentation](twinkly_ai_director/DOCS.md) and [changelog](twinkly_ai_director/CHANGELOG.md).
 
@@ -46,11 +46,11 @@ Download [Twinkly AI Director 1.1.4 Samba ZIP](https://github.com/mpuchara/HA_TW
 
 [scenes/current.json](scenes/current.json) is a public, read-only-from-the-app HTTPS feed. The external publisher may replace it with a new scene. This app does not itself generate AI animations; installation does not create an AI automation or guarantee a publishing schedule. The current feed URL is fixed in source. All installations using rt_auto receive the same public scene, mapped locally to their own lights. Do not place IP addresses, mapping coordinates, credentials or other private information in the feed.
 
-The strict JSON schema supports media (base64 GIF/PNG/WebP; max 192 KiB decoded, max 256×256, up to 240 frames; projection xy or cylinder, flip_y, white_channel) or procedural patterns (wave, snow, spiral, sparkle, breathing; RGBW palette of 2–5 colors, cycles 1–2). Both require id, ASCII name (1–24 characters), brightness (0.05–1.0), pattern and expires_at (UTC, no more than six hours ahead). Uniform spatial output, including at the overnight brightness limit, is rejected by rt_auto.
+The strict JSON schema supports media (base64 GIF/PNG/WebP; max 192 KiB decoded, max 256×256, up to 480 source frames / 750 playback frames (30 s); projection xy or cylinder, flip_y, white_channel) or procedural patterns (wave, snow, spiral, sparkle, breathing; RGBW palette of 2–5 colors, cycles 1–2). Both require id, ASCII name (1–24 characters), brightness (0.05–1.0), pattern and expires_at (UTC, no more than six hours ahead). Uniform spatial output, including at the overnight brightness limit, is rejected by rt_auto.
 
 ## Tests and limitations
 
-Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. The 1.1.4 source adds a brightness regression test; run the suite locally. Supervisor store installation/build and physical 1.1.4 playback have not yet been verified. The 1.1.4 Samba ZIP contains the current add-on source and regression tests. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
+Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. The 1.1.5 source adds media timing and brightness regression tests; run the suite locally. Supervisor store installation/build and physical 1.1.5 playback have not yet been verified. The 1.1.5 Samba ZIP contains the current add-on source and regression tests. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
 
 ## Instalacja po polsku
 

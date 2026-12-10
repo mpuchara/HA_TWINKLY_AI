@@ -41,7 +41,7 @@ OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
     headers=dict(headers or {})
     headers.setdefault('Accept','application/json')
-    headers.setdefault('User-Agent','Twinkly-AI-Director/1.1.4')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.1.5')
     if isinstance(payload,dict):
         payload=json.dumps(payload,separators=(',',':')).encode()
         headers['Content-Type']='application/json'
@@ -225,7 +225,7 @@ def test_scene():
     return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 def fetch_scene():
-    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.1.4'},limit=270336)
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.1.5'},limit=270336)
     if s=={}: return None
     try: return validate(s)
     except (TypeError,ValueError,AttributeError) as exc:
@@ -335,7 +335,7 @@ def frame_stats(frames,n,label):
 def diagnostic_frames(mode,layout,n):
     palette=[(0,20,0,0),(0,0,20,0),(0,0,0,20),(20,0,0,0),(0,20,12,0),(0,0,12,20)]
     if mode=='rt_channels':
-        return [bytes(c)*n for c in palette[:4] for _ in range(8*8)]
+        return [bytes(c)*n for c in palette[:4] for _ in range(8*FPS)]
     if mode=='rt_index':
         return [b''.join(bytes(palette[min(5,i*6//n)]) for i in range(n))]
     points=mapped_points(layout,n)
@@ -366,7 +366,7 @@ def blend_frame(previous, target, step, count=TRANSITION_FRAMES):
 
 def brightness_cap(now):
     hour=now.astimezone(ZoneInfo('Europe/Warsaw')).hour
-    return 1.0 if 7<=hour<17 else .23 if 17<=hour<23 else .10
+    return 1.0 if 7<=hour<22 else .23 if 22<=hour<23 else .10
 
 
 def scale_frame(frame, gain):
@@ -429,9 +429,9 @@ def local_recovery_scene():
     import io
     from PIL import Image
     images=[]
-    for k in range(64):
-        im=Image.new('RGB',(24,40)); im.putdata([(0,0,round(10+220*max(0,1-abs(((y/39-k/64+.5)%1)-.5)*5))) for y in range(40) for x in range(24)]); images.append(im)
-    buf=io.BytesIO(); images[0].save(buf,format='GIF',save_all=True,append_images=images[1:],duration=125,loop=0)
+    for k in range(8*FPS):
+        im=Image.new('RGB',(24,40)); im.putdata([(0,0,round(10+220*max(0,1-abs(((y/39-k/(8*FPS)+.5)%1)-.5)*5))) for y in range(40) for x in range(24)]); images.append(im)
+    buf=io.BytesIO(); images[0].save(buf,format='GIF',save_all=True,append_images=images[1:],duration=1000//FPS,loop=0)
     return {'id':str(uuid.uuid4()),'name':'Blue Ribbon Recovery','pattern':'media',
             'media_b64':base64.b64encode(buf.getvalue()).decode(),'projection':'xy','flip_y':True,
             'white_channel':True,'brightness':1.0,
@@ -564,7 +564,7 @@ def stream_rt(x, info, poll, test=False, diagnostic=None):
 def run():
     cfg=json.loads((DATA/'options.json').read_text()); host=checked_ip(cfg['twinkly_ip']); mode=cfg['mode']; poll=int(cfg['poll_seconds'])
     if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif') or not 60<=poll<=600: raise ValueError('Invalid options')
-    x=Xled(host); LOG.info('Twinkly AI Director 1.1.4 | mode=%s',mode)
+    x=Xled(host); LOG.info('Twinkly AI Director 1.1.5 | mode=%s',mode)
     info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
     if mode=='diagnostic':
         LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')

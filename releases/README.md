@@ -1,6 +1,8 @@
 # Installation packages
 
-- [1.1.4 — Daytime brightness (Samba ZIP)](Twinkly_AI_Director_1.1.4_Samba.zip) — current version, with 100% daytime brightness and improved diagnostics.
+- [1.1.5 — 25 FPS (Samba ZIP)](Twinkly_AI_Director_1.1.5_Samba.zip) — current version, 25 FPS and full daytime brightness until 22:00.
+
+- [1.1.4 — Daytime brightness (Samba ZIP)](Twinkly_AI_Director_1.1.4_Samba.zip) — previous version, with 100% daytime brightness and improved diagnostics.
 
 - [1.1.3 — Continuous Animation (Samba ZIP)](Twinkly_AI_Director_1.1.3_Samba.zip) — previous version, repackaged from the seven verified source files in the original installation archive.
 - [1.1.0 — Spatial Mapping (Samba ZIP)](Twinkly_AI_Director_1.1.0_Samba.zip) — historical version.

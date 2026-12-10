@@ -8,7 +8,9 @@ from renderer import FPS
 
 MAX_MEDIA = 192 * 1024
 MAX_DIM = 256
-MAX_FRAMES = 240
+MAX_SOURCE_FRAMES = 480
+MAX_PLAYBACK_SECONDS = 30
+MAX_FRAMES = FPS * MAX_PLAYBACK_SECONDS
 
 
 def mapped_points(layout, n):
@@ -37,7 +39,7 @@ def mapped_points(layout, n):
 
 def raster_frames(scene, layout, n):
     """Project 2D imagery onto a mapped 2D or 3D tree (XY or cylinder).
-    GIF timing is sampled at the existing 8 FPS RT clock; transparency = black.
+    GIF timing is sampled at the 25 FPS RT clock; transparency = black.
     Neutral RGB component is extracted into the separate white LED channel.
     """
     points = mapped_points(layout, n)
@@ -52,7 +54,7 @@ def raster_frames(scene, layout, n):
     with Image.open(io.BytesIO(data), formats=['GIF','PNG','WEBP']) as im:
         if not (1 <= im.width <= MAX_DIM and 1 <= im.height <= MAX_DIM):
             raise ValueError('Image dimensions exceed 256 pixels')
-        if getattr(im,'n_frames',1) > MAX_FRAMES:
+        if getattr(im,'n_frames',1) > MAX_SOURCE_FRAMES:
             raise ValueError('Too many source frames')
         w,h=im.size
         coords=[]
@@ -80,11 +82,12 @@ def raster_frames(scene, layout, n):
                 output.extend(round(v*scene['brightness']) for v in (white,r-white,g-white,b-white))
             mapped_counts.append(len(mapped))
             output_counts.append(len(set(bytes(output[i:i+4]) for i in range(0,len(output),4))))
-            ms=f.info.get('duration',125) or 125
-            cumulative+=max(125,int(ms))/1000*FPS
-            count=max(1,round(cumulative)-emitted)
-            if emitted+count>MAX_FRAMES: raise ValueError('Media exceeds 30 seconds at 8 FPS')
+            ms=f.info.get('duration',1000/FPS) or 1000/FPS
+            cumulative+=max(1,int(ms))/1000*FPS
+            if cumulative>MAX_FRAMES+1e-6: raise ValueError('Media exceeds 30 seconds at 25 FPS')
+            count=max(0,round(cumulative)-emitted)
             frames.extend([bytes(output)]*count); emitted+=count
+        if not frames and output_counts: frames=[bytes(output)]
         if not frames: raise ValueError('Empty animation')
         logging.getLogger('director').info('Raster colors source/mapped/scaled min-max: %s/%s/%s', *[(min(c),max(c)) for c in (source_counts,mapped_counts,output_counts)])
         return frames

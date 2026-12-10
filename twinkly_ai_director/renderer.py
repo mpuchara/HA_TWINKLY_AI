@@ -5,7 +5,8 @@ import uuid
 from datetime import datetime, timezone
 
 PATTERNS = ('wave','snow','spiral','sparkle','breathing')
-FPS, FRAMES = 8, 48
+FPS = 25
+FRAMES = FPS * 6
 
 def validate(s, check_expiry=True):
     if not isinstance(s, dict):
