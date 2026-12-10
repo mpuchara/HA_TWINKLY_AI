@@ -1,4 +1,4 @@
-# Twinkly AI Director — 1.1.3
+# Twinkly AI Director — 1.1.4
 
 Local, spatial animation playback for Twinkly RGBW lights in Home Assistant. The app uses the existing photographic map, renders frames locally and streams them over XLED RT. It can play the shared, externally generated AI scene feed or a built-in animation. No OpenAI API key or inbound internet access is required.
 
@@ -38,7 +38,7 @@ Download [Twinkly AI Director 1.1.3 Samba ZIP](https://github.com/mpuchara/HA_TW
 - RGBW lights, 1–1200 LEDs; RT requires firmware 2.4.14 or later and a complete spatial map for mapped modes. Other RGB/RGB+W variants are not claimed to work. A 600-LED RGBW Gen 2 controller was used in hardware tests of 1.1.2.
 - Existing photographic 2D/3D layout; XY and cylindrical projection (requires depth). 8 FPS RT streaming, WRGB output.
 - Continuous rt_gif and rt_auto, two-second transitions, validated local cache and a built-in fallback. Rejected/unavailable feed does not intentionally stop the animation.
-- Local brightness ceiling based on Europe/Warsaw: 30% 07:00–17:00, 20% 17:00–23:00, 8% 23:00–07:00. No global brightness write.
+- Local brightness ceiling based on Europe/Warsaw: 100% 07:00–17:00, 23% 17:00–23:00, 10% 23:00–07:00. No global brightness write.
 - No forced power-on, remote code execution or network configuration changes. Manual mode/brightness changes stop RT; restart manually when desired.
 - See [app documentation](twinkly_ai_director/DOCS.md) and [changelog](twinkly_ai_director/CHANGELOG.md).
 
@@ -46,11 +46,11 @@ Download [Twinkly AI Director 1.1.3 Samba ZIP](https://github.com/mpuchara/HA_TW
 
 [scenes/current.json](scenes/current.json) is a public, read-only-from-the-app HTTPS feed. The external publisher may replace it with a new scene. This app does not itself generate AI animations; installation does not create an AI automation or guarantee a publishing schedule. The current feed URL is fixed in source. All installations using rt_auto receive the same public scene, mapped locally to their own lights. Do not place IP addresses, mapping coordinates, credentials or other private information in the feed.
 
-The strict JSON schema supports media (base64 GIF/PNG/WebP; max 192 KiB decoded, max 256×256, up to 240 frames; projection xy or cylinder, flip_y, white_channel) or procedural patterns (wave, snow, spiral, sparkle, breathing; RGBW palette of 2–5 colors, cycles 1–2). Both require id, ASCII name (1–24 characters), brightness (0.05–0.35), pattern and expires_at (UTC, no more than six hours ahead). Uniform spatial output, including at the overnight brightness limit, is rejected by rt_auto.
+The strict JSON schema supports media (base64 GIF/PNG/WebP; max 192 KiB decoded, max 256×256, up to 240 frames; projection xy or cylinder, flip_y, white_channel) or procedural patterns (wave, snow, spiral, sparkle, breathing; RGBW palette of 2–5 colors, cycles 1–2). Both require id, ASCII name (1–24 characters), brightness (0.05–1.0), pattern and expires_at (UTC, no more than six hours ahead). Uniform spatial output, including at the overnight brightness limit, is rejected by rt_auto.
 
 ## Tests and limitations
 
-Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. All 14 local tests passed, including simulated playback beyond 60 seconds and fallback/recovery. The source matches the previously distributed 1.1.3 package. Supervisor store installation/build and physical 1.1.3 playback have not yet been verified. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
+Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. The 1.1.4 source adds a brightness regression test; run the suite locally. Supervisor store installation/build and physical 1.1.4 playback have not yet been verified. The older Samba ZIP is 1.1.3, not 1.1.4. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
 
 ## Instalacja po polsku
 

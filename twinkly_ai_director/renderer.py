@@ -30,7 +30,7 @@ def validate(s, check_expiry=True):
         p = s['palette']
         if not isinstance(p,list) or not 2 <= len(p) <= 5 or any(not isinstance(c,list) or len(c)!=4 or any(type(v) is not int or not 0<=v<=255 for v in c) for c in p):
             raise ValueError('Invalid RGBW palette')
-    if type(s['brightness']) not in (int,float) or not 0.05<=s['brightness']<=0.35:
+    if type(s['brightness']) not in (int,float) or not 0.05<=s['brightness']<=1.0:
         raise ValueError('Invalid brightness')
     if not media and (type(s['cycles']) is not int or s['cycles'] not in (1,2)):
         raise ValueError('Invalid cycles')

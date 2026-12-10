@@ -1,4 +1,4 @@
-# Twinkly AI Director 1.1.3
+# Twinkly AI Director 1.1.4
 
 Local animation streaming for mapped Twinkly RGBW lights. No ChatGPT or OpenAI API key is needed to play the public scene feed. The app renders scenes locally and communicates directly with the controller over the LAN.
 
@@ -41,7 +41,7 @@ poll_seconds: 120
 
 ## Operation and troubleshooting
 
-The scene feed is checked every 120 seconds by default (60–600 seconds). Its author controls when a new scene is published; this app does not generate scenes with an AI model and does not guarantee hourly changes. The default feed is fixed in the source to this repository's scenes/current.json. New valid scenes crossfade over two seconds. Invalid or uniform frames are rejected. Cached scenes may be retained up to 24 hours after expiry, then the local ribbon takes over. The scene brightness ceiling is 30% from 07:00 to 17:00, 20% from 17:00 to 23:00 and 8% overnight, in Europe/Warsaw (currently hardcoded). The controller's global brightness remains unchanged.
+The scene feed is checked every 120 seconds by default (60–600 seconds). Its author controls when a new scene is published; this app does not generate scenes with an AI model and does not guarantee hourly changes. The default feed is fixed in the source to this repository's scenes/current.json. New valid scenes crossfade over two seconds. Invalid or uniform frames are rejected. Cached scenes may be retained up to 24 hours after expiry, then the local ribbon takes over. The scene brightness ceiling is 100% from 07:00 to 17:00, 23% from 17:00 to 23:00 and 10% overnight, in Europe/Warsaw (currently hardcoded). The controller's global brightness remains unchanged.
 
 If all lights show one color, test rt_spatial and rt_gif and review frame diagnostics. If RT stops when another client changes the mode or brightness, stop conflicting automations and restart manually. The app intentionally does not force RT after a possible manual override or switch lights on automatically. An HTTP 401 may indicate another client has invalidated the XLED session. UDP has no pixel acknowledgement. A successful log entry does not prove the physical result.
 

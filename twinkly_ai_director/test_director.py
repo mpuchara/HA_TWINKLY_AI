@@ -55,7 +55,16 @@ class Tests(unittest.TestCase):
     def test_night_quantization_rejected(self):
         self.assertFalse(d.spatially_varied([d.scale_frame(bytes([0,1,0,0,0,0,0,0]),.08/.35)]))
     def test_brightness(self):
-        for h,cap in [(5,.08),(6,.30),(15,.30),(16,.20),(21,.20),(22,.08)]: self.assertEqual(d.brightness_cap(datetime(2026,12,7,h,0,tzinfo=timezone.utc)),cap)
+        for h,cap in [(5,.10),(6,1.0),(15,1.0),(16,.23),(21,.23),(22,.10)]: self.assertEqual(d.brightness_cap(datetime(2026,12,7,h,0,tzinfo=timezone.utc)),cap)
+    def test_full_brightness_validation_and_scaling(self):
+        s={**self.scene,'brightness':1.0}
+        self.assertEqual(d.validate(s,False),s)
+        for invalid in (1.01,0.04,True):
+            with self.assertRaisesRegex(ValueError,'Invalid brightness'):
+                d.validate({**s,'brightness':invalid},False)
+        frame=bytes([0,255,128,64])
+        self.assertEqual(d.scale_frame(frame,1.0),frame)
+        self.assertEqual(d.scale_frame(frame,.10),bytes([0,26,13,6]))
     def test_cache(self):
         with tempfile.TemporaryDirectory() as t, patch.object(d,'DATA',Path(t)):
             d.cache_scene(self.scene); s,f=d.cached_candidate(LAYOUT,600); self.assertEqual(s,self.scene); self.assertEqual(f,self.frames)

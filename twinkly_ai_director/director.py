@@ -41,7 +41,7 @@ OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
     headers=dict(headers or {})
     headers.setdefault('Accept','application/json')
-    headers.setdefault('User-Agent','Twinkly-AI-Director/1.1.3')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.1.4')
     if isinstance(payload,dict):
         payload=json.dumps(payload,separators=(',',':')).encode()
         headers['Content-Type']='application/json'
@@ -225,11 +225,11 @@ def test_scene():
     return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 def fetch_scene():
-    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.1.3'},limit=270336)
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.1.4'},limit=270336)
     if s=={}: return None
     try: return validate(s)
-    except (TypeError,ValueError,AttributeError):
-        LOG.info('Ignored invalid or expired scene'); return None
+    except (TypeError,ValueError,AttributeError) as exc:
+        LOG.info('Ignored invalid or expired scene: %s', str(exc) if isinstance(exc,ValueError) else type(exc).__name__); return None
 
 def probe(x):
     """Authenticated capability probe: no lighting, movie, or network writes."""
@@ -366,7 +366,7 @@ def blend_frame(previous, target, step, count=TRANSITION_FRAMES):
 
 def brightness_cap(now):
     hour=now.astimezone(ZoneInfo('Europe/Warsaw')).hour
-    return .30 if 7<=hour<17 else .20 if 17<=hour<23 else .08
+    return 1.0 if 7<=hour<17 else .23 if 17<=hour<23 else .10
 
 
 def scale_frame(frame, gain):
@@ -434,7 +434,7 @@ def local_recovery_scene():
     buf=io.BytesIO(); images[0].save(buf,format='GIF',save_all=True,append_images=images[1:],duration=125,loop=0)
     return {'id':str(uuid.uuid4()),'name':'Blue Ribbon Recovery','pattern':'media',
             'media_b64':base64.b64encode(buf.getvalue()).decode(),'projection':'xy','flip_y':True,
-            'white_channel':True,'brightness':.30,
+            'white_channel':True,'brightness':1.0,
             'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 
@@ -554,7 +554,7 @@ def stream_rt(x, info, poll, test=False, diagnostic=None):
             last_frame=target
             frame_idx=(frame_idx+1)%len(frames)
             if now>=next_status:
-                LOG.info('RT active: %s | controller mode/brightness checked | no pixel acknowledgement',scene['name'])
+                LOG.info('RT active: %s | requested=%.2f effective=%.2f daypart cap=%.2f | controller brightness=%s | no pixel acknowledgement',scene['name'],scene['brightness'],min(scene['brightness'],brightness_cap(wall)) if not test or continuous_gif else scene['brightness'],brightness_cap(wall),expected[2:])
                 next_status=now+60
             next_frame=max(next_frame+1/FPS,time.monotonic())
             STOP.wait(max(0,next_frame-time.monotonic()))
@@ -564,7 +564,7 @@ def stream_rt(x, info, poll, test=False, diagnostic=None):
 def run():
     cfg=json.loads((DATA/'options.json').read_text()); host=checked_ip(cfg['twinkly_ip']); mode=cfg['mode']; poll=int(cfg['poll_seconds'])
     if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif') or not 60<=poll<=600: raise ValueError('Invalid options')
-    x=Xled(host); LOG.info('Twinkly AI Director 1.1.3 | mode=%s',mode)
+    x=Xled(host); LOG.info('Twinkly AI Director 1.1.4 | mode=%s',mode)
     info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
     if mode=='diagnostic':
         LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')
