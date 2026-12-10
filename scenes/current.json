@@ -1,7 +1,7 @@
 {
-  "id": "a72e9b51-8c43-4fd6-9a20-6b13e5c807d2",
-  "name": "Midnight Jewel Spiral",
-  "pattern": "spiral",
+  "id": "e50b7a24-6c31-4f89-a2d7-08b9e36c145f",
+  "name": "Advent Neon Snow",
+  "pattern": "snow",
   "palette": [
     [
       255,
@@ -11,8 +11,8 @@
     ],
     [
       0,
-      230,
-      45,
+      255,
+      50,
       0
     ],
     [
@@ -23,7 +23,7 @@
     ],
     [
       255,
-      160,
+      180,
       0,
       0
     ],
@@ -34,7 +34,7 @@
       255
     ]
   ],
-  "brightness": 0.07,
+  "brightness": 0.08,
   "cycles": 1,
-  "expires_at": "2026-12-10T01:58:43Z"
+  "expires_at": "2026-12-10T06:01:33Z"
 }
