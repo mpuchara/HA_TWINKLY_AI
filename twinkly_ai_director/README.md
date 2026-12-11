@@ -1,4 +1,4 @@
-# Twinkly AI Director 1.1.5 – Continuous Animation
+# Twinkly AI Director 1.2.0 – Continuous Animation
 
 Lokalny dodatek Home Assistant Supervisor, instalowany przez Sambę. Nie jest to integracja HACS.
 
@@ -6,9 +6,9 @@ Lokalny dodatek Home Assistant Supervisor, instalowany przez Sambę. Nie jest to
 
 1. Zatrzymaj dotychczasowy dodatek i zachowaj kopię jego katalogu oraz konfiguracji.
 2. Rozpakuj ZIP do udziału `addons`, zastępując pliki w istniejącym katalogu `twinkly_ai_director` (nie twórz podwójnego zagnieżdżenia).
-3. W HA odśwież sklep dodatków i użyj opcji aktualizacji lub przebudowy lokalnego dodatku. Sprawdź, czy wersja to 1.1.5.
+3. W HA odśwież sklep dodatków i użyj opcji aktualizacji lub przebudowy lokalnego dodatku. Sprawdź, czy wersja to 1.2.0.
 4. Pozostaw dotychczasowy `twinkly_ip`. W konfiguracji ustaw `mode: rt_auto`, `poll_seconds: 120`. Włącz choinkę normalnie, zamknij aplikację Twinkly i uruchom dodatek. Nie uruchamiaj drugiego klienta RT równocześnie.
-5. W logach powinny pojawić się `Twinkly AI Director 1.1.5`, `RT start` oraz później `RT active`. Po przyjęciu nowej sceny pojawi się `RT scene changed`.
+5. W logach powinny pojawić się `Twinkly AI Director 1.2.0`, `RT start` oraz później `RT active`. Po przyjęciu nowej sceny pojawi się `RT scene changed`.
 
 ## Tryby
 
@@ -17,7 +17,7 @@ Lokalny dodatek Home Assistant Supervisor, instalowany przez Sambę. Nie jest to
 - `rt_channels`, `rt_index`, `rt_spatial`, `rt_test`: testy ograniczone do 60 s; po zakończeniu sterownik może wrócić do poprzedniego filmu.
 - `diagnostic`, `probe`, `test`, `auto`: zachowane starsze tryby. Do animacji GIF używaj RT.
 
-## Zmiany 1.1.5
+## Zmiany 1.2.0
 
 - Usunięto 60-sekundowy limit dla `rt_gif`; lokalny GIF nie wygasa również po upływie daty ważności używanej w schemacie scen.
 - `rt_auto` zaczyna od ostatniej zaakceptowanej sceny albo ruchomej niebieskiej wstęgi. Pobieranie i dekodowanie nowych scen odbywa się w tle. Zły feed nie przerywa pętli. Sceny po upływie 24 godzin od wygaśnięcia zastępuje lokalna animacja, a nie zatrzymanie RT.
@@ -29,6 +29,16 @@ Lokalny dodatek Home Assistant Supervisor, instalowany przez Sambę. Nie jest to
 
 ## Weryfikacja
 
-`python -m unittest -v test_director` (Python + Pillow + strefy czasowe). 16 przypadków testowych (nowe testy wymagają uruchomienia), w tym symulowany zegar i transport UDP: `rt_gif` oraz `rt_auto` z błędnym feedem działają przez 135 s czasu symulowanego, `rt_index` nadal kończy po 60 s, kontrola cache, jasności, jednolitych klatek, ręcznego wyłączenia, ponowień i crossfade. Nie są to testy fizycznego sprzętu ani budowania obrazu Supervisor. Wersja 1.1.5 wymaga potwierdzenia na choince. UDP nie potwierdza wyświetlenia pikseli.
+`python -m unittest -v test_director` (Python + Pillow + strefy czasowe). 16 przypadków testowych (nowe testy wymagają uruchomienia), w tym symulowany zegar i transport UDP: `rt_gif` oraz `rt_auto` z błędnym feedem działają przez 135 s czasu symulowanego, `rt_index` nadal kończy po 60 s, kontrola cache, jasności, jednolitych klatek, ręcznego wyłączenia, ponowień i crossfade. Nie są to testy fizycznego sprzętu ani budowania obrazu Supervisor. Wersja 1.2.0 wymaga potwierdzenia na choince. UDP nie potwierdza wyświetlenia pikseli.
 
 Nie publikuj prywatnego adresu IP, mapowania ani tokenów sterownika.
+
+
+## Experimental MOVIE and hybrid modes (1.2.0)
+
+- `movie_auto`: append a new spatially mapped RGBW movie using the validated feed (including GIFs), preserve every existing movie/playlist and verify the selected UUID by API. No continuous UDP when MOVIE succeeds.
+- `hybrid_auto`: prefer MOVIE. If memory, endpoint, upload or initial feed is unavailable, fall back to continuous RT **for the remainder of this add-on session**, only if a fresh read confirms the controller state is unchanged. An uncertain mode change pauses instead of overriding the user. Restart the add-on to try MOVIE again.
+- Movies are rendered at 25 FPS, WRGB, with the current scene brightness baked into the frames. A running add-on switches to capped RT before a lower daypart brightness ceiling. If the add-on is stopped or loses control while MOVIE runs, the controller can keep playing the baked brightness; use RT if strict offline night dimming is required.
+- No deletion, overwrite, power-on or global brightness writes. The finite movie storage fills eventually; safe individual removal was not verified. Locally confirmed identical uploads may be reused. A failed upload may reserve an unused slot; no automatic destructive cleanup.
+- Manual OFF, brightness changes or selection of another movie pause the add-on. Read-only retries renew expired authentication. Physical playback and firmware-specific movie upload are not yet verified.
+- First test with lights already on, official app closed, and no competing automation. Use `probe` to read free frames; then select `hybrid_auto` and restart. Expect `MOVIE confirmed` or `MOVIE -> RT fallback` in the logs. Existing `rt_auto` remains available.
