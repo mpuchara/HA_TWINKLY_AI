@@ -299,4 +299,75 @@ class CleanupTests(MovieTests):
                 with self.assertRaises(d.MovieUnavailable): self.prepare(x)
             self.assertFalse(any(w[1]=='DELETE' for w in x.writes))
 
+
+class MovieDiagnosticTests(unittest.TestCase):
+    def setUp(self):
+        self.scene=d.rt_scene()
+        self.scene['brightness']=.08
+        self.frames=[bytes([0,20,0,0,0,0,20,0]),bytes([20,0,0,0,0,0,0,20])]
+        self.now=datetime.now(timezone.utc)
+        self.expected=['movie','previous','enabled',36]
+        self.ledger={'host':'192.168.1.2','owned':{}}
+
+    def test_creation_400_only_when_unchanged(self):
+        x=MovieTests.MovieController()
+        original=x.req
+        def reject(path,method='GET',data=None,headers=None):
+            if path=='movies/new':
+                x.writes.append((path,method,data))
+                raise d.HTTPError('http://test.invalid',400,'Rejected',None,None)
+            return original(path,method,data,headers)
+        with patch.object(x,'req',side_effect=reject):
+            with self.assertRaises(d.MovieTestRejected):
+                d.movie_apply(x,self.scene,self.frames,2,self.expected,self.ledger,self.now,fps=10,diagnostic=True)
+        self.assertEqual([w[0] for w in x.writes],['movies/new'])
+
+    def test_changed_inventory_after_400_stops(self):
+        x=MovieTests.MovieController()
+        original=x.req
+        def reject(path,method='GET',data=None,headers=None):
+            if path=='movies/new':
+                x.free-=1
+                raise d.HTTPError('http://test.invalid',400,'Rejected',None,None)
+            return original(path,method,data,headers)
+        with patch.object(x,'req',side_effect=reject):
+            with self.assertRaisesRegex(RuntimeError,'inventory changed'):
+                d.movie_apply(x,self.scene,self.frames,2,self.expected,self.ledger,self.now,fps=10,diagnostic=True)
+
+    def test_four_fps_constant_frames(self):
+        x=MovieTests.MovieController()
+        x.host='192.168.1.2'
+        x.ensure=lambda: None
+        original=x.req
+        def req(path,method='GET',data=None,headers=None):
+            if path=='fw/version': return {'version':'2.8.0'}
+            if path=='led/layout/full': return {}
+            return original(path,method,data,headers)
+        source=self.frames*75
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)), patch.object(x,'req',side_effect=req), patch.object(d,'mapped_points'), patch.object(d,'checked_frames',return_value=source), patch.object(d,'movie_apply',return_value=(self.expected,.08)) as apply, patch.object(d.STOP,'wait',return_value=False):
+            d.movie_test(x,{'number_of_led':2,'led_profile':'RGBW','fw_family':'AB'})
+        self.assertEqual([c.kwargs['fps'] for c in apply.call_args_list],[10,15,20,25])
+        self.assertTrue(all(len(c.args[2])==40 for c in apply.call_args_list))
+        self.assertTrue(all(c.args[2]==apply.call_args_list[0].args[2] for c in apply.call_args_list))
+        self.assertTrue(all(c.kwargs['diagnostic'] for c in apply.call_args_list))
+
+    def test_diagnostic_capacity_does_not_delete(self):
+        x=MovieTests.MovieController(free=1)
+        x.host='192.168.1.2'; x.ensure=lambda: None
+        original=x.req
+        def req(path,method='GET',data=None,headers=None):
+            if path=='fw/version': return {'version':'2.8.0'}
+            if path=='led/layout/full': return {}
+            return original(path,method,data,headers)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)), patch.object(x,'req',side_effect=req), patch.object(d,'mapped_points'), patch.object(d,'checked_frames',return_value=self.frames*75):
+            d.movie_test(x,{'number_of_led':2,'led_profile':'RGBW'})
+        self.assertEqual(x.writes,[])
+
+    def test_diagnostic_off_no_writes(self):
+        x=MovieTests.MovieController()
+        x.ensure=lambda: None; x.state=['off']
+        with self.assertRaisesRegex(RuntimeError,'already lit'):
+            d.movie_test(x,{'number_of_led':2,'led_profile':'RGBW'})
+        self.assertEqual(x.writes,[])
+
 if __name__=='__main__': unittest.main()
