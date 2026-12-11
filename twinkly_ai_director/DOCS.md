@@ -1,4 +1,4 @@
-# Twinkly AI Director 1.2.0
+# Twinkly AI Director 1.2.1
 
 Local animation streaming for mapped Twinkly RGBW lights. No ChatGPT or OpenAI API key is needed to play the public scene feed. The app renders scenes locally and communicates directly with the controller over the LAN.
 
@@ -23,6 +23,7 @@ Example configuration (replace the example address with your own):
 twinkly_ip: "192.168.1.100"
 mode: hybrid_auto
 poll_seconds: 120
+movie_cleanup: 'off'
 ```
 
 ## Modes
@@ -54,11 +55,16 @@ W konfiguracji wpisz własny adres IPv4 sterownika, ustaw najpierw diagnostic i 
 Pełna instrukcja instalacji: https://github.com/mpuchara/HA_TWINKLY_AI#installation
 
 
-## Experimental MOVIE and hybrid modes (1.2.0)
+## Experimental MOVIE and hybrid modes (1.2.1)
 
-- `movie_auto`: append a new spatially mapped RGBW movie using the validated feed (including GIFs), preserve every existing movie/playlist and verify the selected UUID by API. No continuous UDP when MOVIE succeeds.
+- `movie_auto`: append a new spatially mapped RGBW movie using the validated feed (including GIFs), preserve existing movies/playlists by default and verify the selected UUID by API. No continuous UDP when MOVIE succeeds.
 - `hybrid_auto`: prefer MOVIE. If memory, endpoint, upload or initial feed is unavailable, fall back to continuous RT **for the remainder of this add-on session**, only if a fresh read confirms the controller state is unchanged. An uncertain mode change pauses instead of overriding the user. Restart the add-on to try MOVIE again.
 - Movies are rendered at 25 FPS, WRGB, with the current scene brightness baked into the frames. A running add-on switches to capped RT before a lower daypart brightness ceiling. If the add-on is stopped or loses control while MOVIE runs, the controller can keep playing the baked brightness; use RT if strict offline night dimming is required.
-- No deletion, overwrite, power-on or global brightness writes. The finite movie storage fills eventually; safe individual removal was not verified. Locally confirmed identical uploads may be reused. A failed upload may reserve an unused slot; no automatic destructive cleanup.
+- No deletion by default; optional AI-only cleanup is described below. No overwrite, power-on or global brightness writes. The finite movie storage fills eventually; safe individual removal was not verified. Locally confirmed identical uploads may be reused. A failed upload may reserve an unused slot; no automatic destructive cleanup.
 - Manual OFF, brightness changes or selection of another movie pause the add-on. Read-only retries renew expired authentication. Physical playback and firmware-specific movie upload are not yet verified.
 - First test with lights already on, official app closed, and no competing automation. Use `probe` to read free frames; then select `hybrid_auto` and restart. Expect `MOVIE confirmed` or `MOVIE -> RT fallback` in the logs. Existing `rt_auto` remains available.
+
+
+## 1.2.1: optional AI-only movie memory cleanup
+
+Set `movie_cleanup: ai_only` with `mode: hybrid_auto` or `movie_auto` to enable reclaiming memory only when needed. The default `off` never deletes movies. The XLED API deletes ALL movies and the playlist, and requires a mode other than movie/playlist. Consequently the add-on refuses cleanup if any film is unknown, unbacked, has unexpected metadata, or the playlist is not confirmed empty. Every new uploaded movie is archived as exact WRGB bytes under /data/movie-archive and checked against its locally recorded SHA-256. Films uploaded before 1.2.1 without these archives are protected as well. If the active movie is ours, the add-on briefly switches to the existing color mode, checks the inventory and empty playlist again, issues DELETE once, verifies empty inventory, and uploads the next movie. No power-on or global brightness writes; an ambiguous state change pauses. Other clients must be closed during cleanup: the controller API has no transactional lock. Existing archives are retained locally and may consume disk space over time. Hardware support and physical playback are experimental. If cleanup is refused, hybrid mode falls back to RT only when the controller state is unchanged.
