@@ -671,7 +671,7 @@ class ProductionMovieTests(unittest.TestCase):
 
     def test_all_owned_cleanup_only_with_archive(self):
         x=self.Controller(free=90)
-        raw=b'\\x00'*(75*8)
+        raw=bytes(75*8)
         digest=d.hashlib.sha256(raw).hexdigest()
         d.archive_movie(x.original,raw,digest)
         d.record_movie(self.ledger,x.original,digest)
@@ -682,7 +682,7 @@ class ProductionMovieTests(unittest.TestCase):
 
     def test_playlist_protects_all_owned(self):
         x=self.Controller(free=90)
-        raw=b'\\x00'*(75*8); digest=d.hashlib.sha256(raw).hexdigest()
+        raw=bytes(75*8); digest=d.hashlib.sha256(raw).hexdigest()
         d.archive_movie(x.original,raw,digest); d.record_movie(self.ledger,x.original,digest)
         x.playlist=[{'unique_id':x.original,'duration':5}]
         with self.assertRaises(d.MovieUnavailable): self.apply(x,'ai_only')
