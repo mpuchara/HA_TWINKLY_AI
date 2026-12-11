@@ -620,6 +620,7 @@ def movie_apply(x,scene,frames,n,expected,ledger,now):
     raw=b''.join(scaled)
     digest=hashlib.sha256(raw).hexdigest()
     sid=str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/movie/'+uid(scene['id'])+'/'+digest))
+    x.guarded(expected)
     x.current_movie()
     listing=x.req('movies'); entries=listing['movies']
     def find(rows):
