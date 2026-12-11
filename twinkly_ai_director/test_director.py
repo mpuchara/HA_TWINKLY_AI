@@ -546,14 +546,9 @@ class OffMovieDiagnosticTests(unittest.TestCase):
             result=super().req(path,method,data,headers)
             if method=='POST': return {'code':1000,**result}
             return result
-    class Library:
-        def __init__(self,x): self.x=x
-        def create(self,payload): return self.x.req('movies/new','POST',payload)
-        def upload(self,raw): return self.x.req('movies/full','POST',raw)
-        def close(self): pass
     def perform(self,x,**extra):
         source=[bytes([0,5+i%13,0,0,0,0,20,0]) for i in range(150)]
-        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)), patch.object(d,'mapped_points'), patch.object(d,'checked_frames',return_value=source), patch.object(d,'LibraryMovieTransport',self.Library):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)), patch.object(d,'mapped_points'), patch.object(d,'checked_frames',return_value=source):
             d.movie_test_off(x,{'number_of_led':2,'led_profile':'RGBW','fw_family':'AB',**extra})
             return d.movie_ledger(x.host)
     def test_off_success(self):
@@ -570,16 +565,10 @@ class OffMovieDiagnosticTests(unittest.TestCase):
         self.perform(x)
         self.assertEqual([w[2]['name'] for w in x.writes if w[0]=='movies/new'],['AI Color Test 15','AI'])
         self.assertEqual(x.mode,'movie')
-    def test_library_third_success(self):
-        x=self.Controller(accept=3)
-        ledger=self.perform(x)
-        self.assertEqual(x.attempts,3)
-        self.assertIn(x.selected,ledger['owned'])
-        self.assertEqual(x.mode,'movie')
-    def test_three_rejections_restore(self):
+    def test_two_rejections_restore(self):
         x=self.Controller()
         self.perform(x)
-        self.assertEqual([w[0] for w in x.writes],['led/mode','movies/new','movies/new','movies/new','led/mode'])
+        self.assertEqual([w[0] for w in x.writes],['led/mode','movies/new','movies/new','led/mode'])
         self.assertEqual(x.selected,x.original)
         self.assertEqual(x.mode,'movie')
         self.assertEqual(len(x.rows),1)
@@ -596,37 +585,113 @@ class OffMovieDiagnosticTests(unittest.TestCase):
         x=self.Controller(); x.mode='off'
         with self.assertRaisesRegex(RuntimeError,'already lit'): self.perform(x)
         self.assertEqual(x.writes,[])
-    def test_actual_library_methods_and_bounded_http(self):
-        import requests
+
+class ProductionMovieTests(unittest.TestCase):
+    class Controller(OffMovieDiagnosticTests.Controller):
+        def __init__(self,accept=1,free=771,ambiguous=False):
+            super().__init__(accept=accept,free=free,ambiguous=ambiguous)
+            self.playlist=[]
+        def fingerprint(self):
+            if self.mode=='rt': return ['rt',None,'enabled',36]
+            return super().fingerprint()
+        def req(self,path,method='GET',data=None,headers=None):
+            if path=='playlist' and method=='GET': return {'entries':self.playlist[:]}
+            if path=='movies' and method=='DELETE':
+                assert self.mode=='off'
+                self.writes.append((path,method,data))
+                self.rows=[]; self.free=1691
+                return {'code':1000}
+            if path=='movies' and method=='GET':
+                result=super().req(path,method,data,headers)
+                result['max_capacity']=1691
+                return result
+            return super().req(path,method,data,headers)
+
+    def setUp(self):
+        self.info={'number_of_led':2,'led_profile':'RGBW','fw_family':'AB','max_movies':55}
+        self.scene=d.rt_scene()
+        self.frames=[bytes([0,5+i%13,0,0,0,0,20,0]) for i in range(150)]
+        self.now=datetime.now(timezone.utc)
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher=patch.object(d,'DATA',Path(self.tmp.name))
+        patcher.start(); self.addCleanup(patcher.stop)
+        self.ledger=d.movie_ledger('192.168.1.2')
+
+    def apply(self,x,cleanup='off'):
+        return d.production_movie(x,self.info,self.scene,self.frames,x.fingerprint(),self.ledger,self.now,cleanup)
+
+    def test_automatic_upload_from_movie(self):
         x=self.Controller()
-        payload={'name':'AI','unique_id':str(d.uuid.uuid4()),'descriptor_type':'rgbw_raw','leds_per_frame':2,'frames_number':75,'fps':15}
-        response=requests.Response(); response.status_code=200; response.raw=io.BytesIO(b'')
-        response._content=b'{"code":1000,"id":1}'
-        with patch.object(requests.Session,'post',return_value=response) as post:
-            lib=d.LibraryMovieTransport(x)
-            try:
-                self.assertEqual(lib.create(payload)['code'],1000)
-                self.assertEqual(post.call_args.args[0],x.base+'movies/new')
-                self.assertEqual(post.call_args.kwargs['json'],payload)
-                self.assertFalse(post.call_args.kwargs['allow_redirects'])
-                self.assertEqual(post.call_args.kwargs['timeout'],25)
-                self.assertFalse(lib.session.trust_env)
-                self.assertEqual(lib.session.headers['X-Auth-Token'],x.token)
-                self.assertEqual(lib.upload(b'1234')['code'],1000)
-                self.assertEqual(post.call_args.args[0],x.base+'movies/full')
-                self.assertEqual(post.call_args.kwargs['data'].getvalue(),b'1234')
-            finally: lib.close()
-    def test_library_http_400_normalized(self):
-        import requests
-        x=self.Controller()
-        response=requests.Response(); response.status_code=400; response.raw=io.BytesIO(b'')
-        response._content=b'{"code":1111}'
-        with patch.object(requests.Session,'post',return_value=response):
-            lib=d.LibraryMovieTransport(x)
-            try:
-                with self.assertRaises(d.HTTPError) as error:
-                    lib.create({'name':'AI','unique_id':str(d.uuid.uuid4()),'descriptor_type':'rgbw_raw','leds_per_frame':2,'frames_number':75,'fps':15})
-                self.assertEqual(error.exception.code,400)
-            finally: lib.close()
+        target,gain=self.apply(x)
+        self.assertEqual([w[0] for w in x.writes],['led/mode','movies/new','movies/full','movies/current','led/mode'])
+        payload=x.writes[1][2]
+        self.assertEqual(payload['name'],'AI')
+        self.assertEqual(payload['frames_number'],90)
+        self.assertEqual(payload['fps'],15)
+        self.assertEqual(d.uuid.UUID(payload['unique_id']).version,4)
+        self.assertEqual(target[0],'movie')
+        self.assertEqual(len(x.rows),2)
+        self.assertEqual(len(x.writes[2][2]),90*8)
+        self.assertEqual(self.ledger,d.movie_ledger(x.host))
+        self.assertIn(x.selected,self.ledger['owned'])
+        self.assertTrue((Path(self.tmp.name)/'movie-archive'/(x.selected+'.wrgb')).exists())
+        self.apply(x)
+        self.assertEqual(len(x.writes),5)
+
+    def test_automatic_rt_start(self):
+        x=self.Controller(); x.mode='rt'
+        self.apply(x)
+        self.assertEqual(x.mode,'movie')
+        self.assertEqual(x.writes[0][2],{'mode':'off'})
+
+    def test_clean_rejection_restores_movie(self):
+        x=self.Controller(accept=None)
+        with self.assertRaisesRegex(d.MovieUnavailable,'restored'): self.apply(x)
+        self.assertEqual([w[0] for w in x.writes],['led/mode','movies/new','led/mode'])
+        self.assertEqual(x.selected,x.original)
+        self.assertEqual(x.mode,'movie')
+
+    def test_ambiguous_rejection_leaves_off(self):
+        x=self.Controller(accept=None,ambiguous=True)
+        with self.assertRaisesRegex(RuntimeError,'inventory changed'): self.apply(x)
+        self.assertEqual([w[0] for w in x.writes],['led/mode','movies/new'])
+        self.assertEqual(x.mode,'off')
+
+    def test_initial_off_no_writes(self):
+        x=self.Controller(); x.mode='off'
+        with self.assertRaises(d.MovieUnavailable): self.apply(x)
+        self.assertEqual(x.writes,[])
+
+    def test_capacity_foreign_preserved(self):
+        for cleanup in ('off','ai_only'):
+            x=self.Controller(free=90)
+            with self.assertRaises(d.MovieUnavailable): self.apply(x,cleanup)
+            self.assertEqual(x.writes,[])
+
+    def test_all_owned_cleanup_only_with_archive(self):
+        x=self.Controller(free=90)
+        raw=b'\\x00'*(75*8)
+        digest=d.hashlib.sha256(raw).hexdigest()
+        d.archive_movie(x.original,raw,digest)
+        d.record_movie(self.ledger,x.original,digest)
+        target,_=self.apply(x,'ai_only')
+        self.assertEqual([w[1] for w in x.writes].count('DELETE'),1)
+        self.assertEqual(len(x.rows),1)
+        self.assertEqual(target[0],'movie')
+
+    def test_playlist_protects_all_owned(self):
+        x=self.Controller(free=90)
+        raw=b'\\x00'*(75*8); digest=d.hashlib.sha256(raw).hexdigest()
+        d.archive_movie(x.original,raw,digest); d.record_movie(self.ledger,x.original,digest)
+        x.playlist=[{'unique_id':x.original,'duration':5}]
+        with self.assertRaises(d.MovieUnavailable): self.apply(x,'ai_only')
+        self.assertEqual(x.writes,[])
+
+    def test_preemptive_brightness_caps(self):
+        scene={**self.scene,'brightness':1.0}
+        # December Warsaw: UTC+1.
+        for hour,minute,cap in ((20,56,1.0),(20,57,.23),(21,57,.10),(5,59,.10),(6,0,1.0)):
+            self.assertEqual(d.production_gain(scene,datetime(2026,12,11,hour,minute,tzinfo=timezone.utc)),cap)
 
 if __name__=='__main__': unittest.main()
