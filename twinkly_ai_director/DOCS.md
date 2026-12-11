@@ -1,4 +1,4 @@
-# Twinkly AI Director 1.1.5
+# Twinkly AI Director 1.2.0
 
 Local animation streaming for mapped Twinkly RGBW lights. No ChatGPT or OpenAI API key is needed to play the public scene feed. The app renders scenes locally and communicates directly with the controller over the LAN.
 
@@ -21,7 +21,7 @@ Example configuration (replace the example address with your own):
 
 ```yaml
 twinkly_ip: "192.168.1.100"
-mode: rt_auto
+mode: hybrid_auto
 poll_seconds: 120
 ```
 
@@ -52,3 +52,13 @@ Keep IP addresses, tokens, full LED maps and unredacted logs private. The public
 W konfiguracji wpisz własny adres IPv4 sterownika, ustaw najpierw diagnostic i sprawdź logi. Włącz lampki w oficjalnej aplikacji i wykonaj test rt_spatial (60 s). Następnie wybierz rt_auto albo rt_gif. Nie uruchamiaj dwóch instancji jednocześnie. Przy ręcznej zmianie trybu sterownik nie jest ponownie przejmowany na siłę. Jasność według czasu Europe/Warsaw; ustawienie jest obecnie zapisane w kodzie.
 
 Pełna instrukcja instalacji: https://github.com/mpuchara/HA_TWINKLY_AI#installation
+
+
+## Experimental MOVIE and hybrid modes (1.2.0)
+
+- `movie_auto`: append a new spatially mapped RGBW movie using the validated feed (including GIFs), preserve every existing movie/playlist and verify the selected UUID by API. No continuous UDP when MOVIE succeeds.
+- `hybrid_auto`: prefer MOVIE. If memory, endpoint, upload or initial feed is unavailable, fall back to continuous RT **for the remainder of this add-on session**, only if a fresh read confirms the controller state is unchanged. An uncertain mode change pauses instead of overriding the user. Restart the add-on to try MOVIE again.
+- Movies are rendered at 25 FPS, WRGB, with the current scene brightness baked into the frames. A running add-on switches to capped RT before a lower daypart brightness ceiling. If the add-on is stopped or loses control while MOVIE runs, the controller can keep playing the baked brightness; use RT if strict offline night dimming is required.
+- No deletion, overwrite, power-on or global brightness writes. The finite movie storage fills eventually; safe individual removal was not verified. Locally confirmed identical uploads may be reused. A failed upload may reserve an unused slot; no automatic destructive cleanup.
+- Manual OFF, brightness changes or selection of another movie pause the add-on. Read-only retries renew expired authentication. Physical playback and firmware-specific movie upload are not yet verified.
+- First test with lights already on, official app closed, and no competing automation. Use `probe` to read free frames; then select `hybrid_auto` and restart. Expect `MOVIE confirmed` or `MOVIE -> RT fallback` in the logs. Existing `rt_auto` remains available.
