@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 — Experimental MOVIE / hybrid
+
+- Spatially mapped GIF and native RGBW movie upload at 25 FPS; confirms listed metadata and selected movie UUID.
+- Append only; no movie/playlist deletions, power-on or global brightness writes.
+- Guarded RT fallback for the rest of the session when MOVIE fails; restart to retry movie playback.
+- Baked brightness and handoff to capped RT before lower daypart limits while the add-on is running.
+- Added six mocked regression tests. Firmware compatibility and physical playback are not yet verified.
+
 ## 1.1.5 — 25 FPS RT
 
 - 25 FPS (40 ms) RT playback, 150 procedural frames per six-second loop and 200 frames for the eight-second local ribbon.
