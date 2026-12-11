@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 — Opt-in AI-only movie cleanup
+
+- New `movie_cleanup: off|ai_only` option (default off).
+- Archive exact rendered WRGB bytes locally and verify SHA-256 before allowing cleanup.
+- Reclaim capacity only when every stored movie is locally verified and backed up, and the playlist is confirmed empty twice.
+- Temporarily switch from an owned movie to the stored color mode before DELETE, verify unchanged controller brightness and inventory, then upload the next scene. No forced power-on, global brightness writes or deletion retries.
+- Foreign/unknown movies, missing archives, playlists, unsupported API or ambiguous state block cleanup. Hardware validation pending.
+
 ## 1.2.0 — Experimental MOVIE / hybrid
 
 - Spatially mapped GIF and native RGBW movie upload at 25 FPS; confirms listed metadata and selected movie UUID.
