@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.5 — OFF and XLED library diagnostic
+
+- New explicit `movie_test_off`: starts only from a lit stored movie, preserves full inventory and playlist; temporarily turns off the LEDs. Attempts the same 75-frame/15-FPS movie from OFF, then a short name, then the short name via XLED 0.7.0 low-level methods. Only a verified unchanged HTTP 400 permits the next attempt.
+- Uses the reported `max_movies` when available (conservative ceiling 16, fallback 15), reserves one spare frame, logs selected device configuration and bounded response data.
+- XLED library uses the existing verified token with a bounded requests transport, no automatic retries or redirects; never invokes high-level forced uploads or deletion methods.
+- No deletes, global brightness changes or forced writes after ambiguous errors. Clean failures restore the original movie; ambiguous failures may leave lights OFF. Intentional OFF cannot be distinguished from an external OFF command issued during that window; close other controllers.
+- Previous diagnostics and normal modes retained; hardware compatibility unverified.
+
 ## 1.2.4 — UUID v4 movie compatibility diagnostic
 
 - New `movie_test_uuid`: same 75 mapped RGBW frames at 15 FPS from COLOR mode, fresh UUID v4 lowercase first, uppercase only after explicit HTTP 400 and unchanged inventory/selection. Stop after first success; at most one new film per run.
