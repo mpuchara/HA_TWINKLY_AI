@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.3 — COLOR-mode movie diagnostic
+
+- New `movie_test_color`: guarded MOVIE → COLOR transition, then one 75-frame RGBW upload at 15 FPS (5 seconds), matching parameters observed on the AB controller with firmware 2.11.0.
+- Never deletes movies or playlists in this diagnostic; checks available frames, exact inventory, previous selection and brightness. Restores original MOVIE after explicit HTTP 400 only if all safety checks pass. Ambiguous results stop writes.
+- Accept optional, type-checked raster projection hints on procedural scenes; native rendering ignores these hints. Unknown fields and invalid palettes remain rejected.
+- Previous four-FPS diagnostic remains available. Physical firmware compatibility still unverified.
+
 ## 1.2.2 — MOVIE compatibility diagnostic
 
 - New one-shot `movie_test` mode: 10, 15, 20 and 25 FPS, identical 40 mapped WRGB frames at 8% brightness.
