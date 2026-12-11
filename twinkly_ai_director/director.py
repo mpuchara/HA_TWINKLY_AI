@@ -965,9 +965,12 @@ class LibraryMovieTransport:
         session=self.session
         class BoundSession:
             def post(self,path,**kwargs):
-                if path not in ('movies/new','movies/full'):
+                # Released 0.7.0 uses absolute URLs; older source uses relative paths.
+                allowed={base+p for p in ('movies/new','movies/full')}
+                url=base+path if path in ('movies/new','movies/full') else path
+                if url not in allowed:
                     raise RuntimeError('Unexpected library write path')
-                return session.post(base+path,timeout=25,allow_redirects=False,**kwargs)
+                return session.post(url,timeout=25,allow_redirects=False,**kwargs)
         self.client._session=BoundSession()
         LOG.info('MOVIE OFF TEST: xled library=%s; shared verified token; no retries or deletes',version('xled'))
     def create(self,payload):
