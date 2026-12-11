@@ -42,7 +42,7 @@ OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
     headers=dict(headers or {})
     headers.setdefault('Accept','application/json')
-    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.5')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.6')
     if isinstance(payload,dict):
         payload=json.dumps(payload,separators=(',',':')).encode()
         headers['Content-Type']='application/json'
@@ -227,7 +227,7 @@ def test_scene():
     return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 def fetch_scene():
-    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.5'},limit=270336)
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.6'},limit=270336)
     if s=={}: return None
     try: return validate(s)
     except (TypeError,ValueError,AttributeError) as exc:
@@ -595,8 +595,13 @@ def movie_ledger(host):
     return {'host':host,'owned':{}}
 
 
-def record_movie(ledger,sid,digest):
+def record_movie(ledger,sid,digest,key=None):
     ledger['owned'][sid]=digest
+    if key is not None:
+        keys=ledger.get('scene_keys',{})
+        if not isinstance(keys,dict): keys={}
+        keys[key]=sid
+        ledger['scene_keys']=dict(list(keys.items())[-256:])
     path=DATA/'movie-owned-v1.json'; tmp=path.with_suffix('.tmp')
     tmp.write_text(json.dumps(ledger,separators=(',',':')))
     os.replace(tmp,path)
@@ -624,7 +629,7 @@ def cleanup_snapshot(x,ledger,n):
     """Require all entries to be ours, all bytes backed up, and no playlist."""
     listing=x.req('movies')
     entries=listing.get('movies')
-    if not isinstance(entries,list) or not entries or len(entries)>16:
+    if not isinstance(entries,list) or not entries or len(entries)>55:
         raise MovieUnavailable('Cleanup refused: invalid or empty inventory')
     if x.req('playlist').get('entries')!=[]:
         raise MovieUnavailable('Cleanup refused: playlist present or unreadable')
@@ -946,55 +951,6 @@ def movie_test_color(x,info,uuid_test=False):
 
 
 
-class LibraryMovieTransport:
-    """Use XLED 0.7.0 low-level methods with the already verified LAN token.
-
-    The transport is intentionally bounded, with no redirects, proxy, new
-    login, automatic retries or high-level upload/clear operations.
-    """
-    def __init__(self,x):
-        import requests
-        from xled.control import ControlInterface
-        from importlib.metadata import version
-        self.requests=requests
-        self.client=ControlInterface(x.host)
-        self.session=requests.Session()
-        self.session.trust_env=False
-        self.session.headers['X-Auth-Token']=x.token
-        base=x.base
-        session=self.session
-        class BoundSession:
-            def post(self,path,**kwargs):
-                # Released 0.7.0 uses absolute URLs; older source uses relative paths.
-                allowed={base+p for p in ('movies/new','movies/full')}
-                url=base+path if path in ('movies/new','movies/full') else path
-                if url not in allowed:
-                    raise RuntimeError('Unexpected library write path')
-                return session.post(url,timeout=25,allow_redirects=False,**kwargs)
-        self.client._session=BoundSession()
-        LOG.info('MOVIE OFF TEST: xled library=%s; shared verified token; no retries or deletes',version('xled'))
-    def create(self,payload):
-        try:
-            response=self.client.set_movies_new(payload['name'],payload['unique_id'],payload['descriptor_type'],payload['leds_per_frame'],payload['frames_number'],payload['fps'])
-            response.raise_for_status()
-            return dict(response)
-        except self.requests.HTTPError as exc:
-            response=exc.response
-            if response is not None and response.status_code==400:
-                try: code=response.json().get('code')
-                except (ValueError,TypeError,AttributeError): code=None
-                LOG.warning('MOVIE OFF TEST library creation HTTP 400 application code=%s',code if type(code) is int else 'unknown')
-                raise HTTPError('http://controller.invalid/movies/new',400,'Rejected',None,None) from None
-            raise
-    def upload(self,raw):
-        import io
-        response=self.client.set_movies_full(io.BytesIO(raw))
-        response.raise_for_status()
-        return dict(response)
-    def close(self):
-        self.session.close()
-
-
 def movie_test_off(x,info):
     """Explicit one-shot OFF diagnostic. Never delete or overwrite movies."""
     n=int(info['number_of_led'])
@@ -1051,19 +1007,16 @@ def movie_test_off(x,info):
     x.req('led/mode','POST',{'mode':'off'})
     unchanged()
     results={}
-    for label,name in (('native_off','AI Color Test 15'),('native_short','AI'),('library_short','AI')):
+    for label,name in (('native_off','AI Color Test 15'),('native_short','AI')):
         unchanged()
         sid=str(uuid.uuid4())
         if any(uid(row['unique_id'])==sid for row in rows):
             raise RuntimeError('Fresh movie UUID collision')
         payload={'name':name,'unique_id':sid,'descriptor_type':'rgbw_raw','leds_per_frame':n,'frames_number':count,'fps':fps}
         LOG.info('MOVIE OFF TEST %s request JSON: %s',label,json.dumps(payload,separators=(',',':')))
-        lib=None
         try:
-            if label=='library_short':
-                lib=LibraryMovieTransport(x)
             try:
-                created=lib.create(payload) if lib else x.req('movies/new','POST',payload)
+                created=x.req('movies/new','POST',payload)
             except HTTPError as exc:
                 if exc.code!=400: raise
                 unchanged()
@@ -1074,7 +1027,7 @@ def movie_test_off(x,info):
             if created.get('code')!=1000:
                 raise RuntimeError('Movie creation not confirmed')
             guard_off()
-            uploaded=lib.upload(raw) if lib else x.req('movies/full','POST',raw,{'Content-Type':'application/octet-stream'})
+            uploaded=x.req('movies/full','POST',raw,{'Content-Type':'application/octet-stream'})
             if uploaded.get('code')!=1000 or ('frames_number' in uploaded and int(uploaded['frames_number'])!=count):
                 raise RuntimeError('Movie upload not confirmed')
             guard_off(selection=False)
@@ -1102,59 +1055,198 @@ def movie_test_off(x,info):
             results[label]='CONFIRMED'
             LOG.info('MOVIE OFF TEST SUMMARY: %s; physical pixels not acknowledged',results)
             return
-        finally:
-            if lib is not None: lib.close()
+        except Exception:
+            LOG.error('MOVIE OFF TEST stopped; no further writes')
+            raise
     unchanged()
     x.req('led/mode','POST',{'mode':'movie'})
     x.guarded(original)
     LOG.info('MOVIE OFF TEST SUMMARY: %s; original movie restored and verified',results)
 
 
+
+PRODUCTION_MOVIE_FPS=15
+PRODUCTION_MOVIE_NAME='AI'
+
+def production_gain(scene,now):
+    # Preempt downward transitions: if upload is slow or memory is full,
+    # hybrid RT is chosen before the actual boundary.
+    return min(scene['brightness'],brightness_cap(now),brightness_cap(now+timedelta(minutes=3)))
+
+
+def production_movie(x,info,scene,frames,expected,ledger,now,cleanup='off'):
+    """Hardware-proven OFF/short-name protocol; no unsafe retry after a write."""
+    n=int(info['number_of_led'])
+    validate(scene,False)
+    if not playback_allowed(scene,now): raise MovieUnavailable('Scene grace elapsed')
+    if expected[0] not in ('movie','color','effect','rt'):
+        raise MovieUnavailable('Requires a lit controller')
+    if STOP.is_set(): raise RuntimeError('Shutdown requested')
+    gain=production_gain(scene,now)
+    count=max(2,round(len(frames)*PRODUCTION_MOVIE_FPS/FPS))
+    if not frames or count>750: raise MovieUnavailable('Unsupported movie length')
+    scaled=[scale_frame(frames[i*len(frames)//count],gain/scene['brightness']) for i in range(count)]
+    if not spatially_varied(scaled) or len(set(scaled))<2 or any(len(f)!=4*n for f in scaled):
+        raise MovieUnavailable('Movie frames invalid or uniform')
+    raw=b''.join(scaled); digest=hashlib.sha256(raw).hexdigest()
+    key=uid(scene['id'])+':'+digest+':15'
+    x.guarded(expected)
+    # Selection endpoint must already be readable, including when starting in RT.
+    original_selection=x.current_movie()
+    listing=x.req('movies'); playlist=x.req('playlist')
+    rows=listing['movies']
+    if not isinstance(rows,list) or not isinstance(playlist.get('entries'),list):
+        raise MovieUnavailable('Inventory or playlist unreadable')
+    reported=info.get('max_movies')
+    limit=min(55,reported) if type(reported) is int and reported>0 else 15
+    keys=ledger.get('scene_keys',{})
+    known=keys.get(key) if isinstance(keys,dict) else None
+    def locate(entries,sid):
+        return [r for r in entries if uid(r['unique_id'])==sid]
+    def metadata(row):
+        return (row.get('descriptor_type')=='rgbw_raw' and row.get('leds_per_frame')==n
+                and row.get('frames_number')==count and row.get('fps')==PRODUCTION_MOVIE_FPS)
+    matches=locate(rows,known) if known else []
+    if matches:
+        if len(matches)!=1 or ledger['owned'].get(known)!=digest or not metadata(matches[0]):
+            raise MovieUnavailable('Unverified existing movie')
+        sid=known
+    else:
+        sid=str(uuid.uuid4())
+        if locate(rows,sid): raise MovieUnavailable('UUID collision')
+    need_upload=not matches
+    needs_cleanup=need_upload and (len(rows)>=limit or int(listing['available_frames'])<=count)
+    if needs_cleanup:
+        if cleanup!='ai_only': raise MovieUnavailable('Movie memory/slots full; all existing movies preserved')
+        if int(listing.get('max_capacity',0))<=count: raise MovieUnavailable('Insufficient total capacity')
+        snap,owned=cleanup_snapshot(x,ledger,n)
+        if snap!=listing or playlist['entries'] or original_selection not in owned:
+            raise MovieUnavailable('Cleanup refused: original selection or playlist not verified AI-only')
+    if production_gain(scene,datetime.now(timezone.utc))<gain:
+        raise MovieUnavailable('Brightness cap changed before upload')
+    def guard_off(selection=True):
+        if STOP.is_set() or x.req('led/mode')['mode']!='off':
+            raise RuntimeError('OFF upload interrupted or mode changed; paused')
+        brightness=x.req('led/out/brightness')
+        if [brightness.get('mode'),brightness.get('value')]!=expected[2:]:
+            raise RuntimeError('Brightness changed during upload; paused')
+        if selection and x.current_movie()!=original_selection:
+            raise RuntimeError('Original movie selection changed; paused')
+        if x.req('playlist')!=playlist:
+            raise RuntimeError('Playlist changed during upload; paused')
+    def check_inventory(before,selection=True):
+        guard_off(selection)
+        if x.req('movies')!=before:
+            raise RuntimeError('Movie inventory changed; paused')
+    # A cached movie already selected can be confirmed without any interruption.
+    if matches and expected==['movie',sid,*expected[2:]]:
+        return expected,gain
+    x.guarded(expected)
+    if x.req('movies')!=listing or x.req('playlist')!=playlist or x.current_movie()!=original_selection:
+        raise MovieUnavailable('Inventory changed before OFF; no writes')
+    x.guarded(expected)
+    LOG.info('MOVIE upload: %s | technical name=%s | %s frames @ %s FPS | gain=%.2f | short OFF transaction',scene['name'],PRODUCTION_MOVIE_NAME,count,PRODUCTION_MOVIE_FPS,gain)
+    x.req('led/mode','POST',{'mode':'off'})
+    check_inventory(listing)
+    if needs_cleanup:
+        again,ids=cleanup_snapshot(x,ledger,n)
+        if again!=listing or ids!=owned: raise RuntimeError('Cleanup inventory changed; paused')
+        check_inventory(listing)
+        LOG.info('MOVIE cleanup: clearing %s verified locally archived AI movies only',len(owned))
+        x.req('movies','DELETE')
+        guard_off(selection=False)
+        listing=x.req('movies')
+        if listing.get('movies')!=[] or int(listing['available_frames'])<=count:
+            raise RuntimeError('Cleanup not confirmed; paused')
+        rows=[]
+        LOG.info('MOVIE cleanup confirmed; free frames=%s',listing['available_frames'])
+    if need_upload:
+        check_inventory(listing,selection=not needs_cleanup)
+        payload={'name':PRODUCTION_MOVIE_NAME,'unique_id':sid,'descriptor_type':'rgbw_raw','leds_per_frame':n,'frames_number':count,'fps':PRODUCTION_MOVIE_FPS}
+        try:
+            created=x.req('movies/new','POST',payload)
+        except HTTPError as exc:
+            if exc.code!=400 or needs_cleanup: raise
+            check_inventory(listing)
+            # Clean rejection only: restore the verified original mode.
+            x.req('led/mode','POST',{'mode':expected[0]})
+            x.guarded(expected)
+            raise MovieUnavailable('Short-name creation rejected; original mode restored') from exc
+        if created.get('code')!=1000 or type(created.get('id')) is not int:
+            raise RuntimeError('Movie creation not confirmed; paused')
+        guard_off(selection=not needs_cleanup)
+        result=x.req('movies/full','POST',raw,{'Content-Type':'application/octet-stream'})
+        if result.get('code')!=1000 or ('frames_number' in result and int(result['frames_number'])!=count):
+            raise RuntimeError('Movie upload not confirmed; paused')
+        guard_off(selection=False)
+        after=x.req('movies')
+        matches=locate(after['movies'],sid)
+        if (len(matches)!=1 or [r for r in after['movies'] if uid(r['unique_id'])!=sid]!=rows
+                or not metadata(matches[0]) or matches[0]['id']!=created['id']):
+            raise RuntimeError('Uploaded movie inventory or metadata not confirmed; paused')
+        archive_movie(sid,raw,digest)
+        record_movie(ledger,sid,digest,key)
+    else:
+        after=listing
+    check_inventory(after,selection=False)
+    if production_gain(scene,datetime.now(timezone.utc))<gain:
+        raise RuntimeError('Brightness cap dropped during upload; left OFF, no further writes')
+    x.req(x.movie_path,'POST',{'id':int(matches[0]['id'])})
+    target=['movie',sid,*expected[2:]]
+    if x.fingerprint()==['off']:
+        guard_off(selection=False)
+        if x.current_movie()!=sid: raise RuntimeError('New selection not verified; paused')
+        x.req('led/mode','POST',{'mode':'movie'})
+    x.guarded(target)
+    LOG.info('MOVIE confirmed: %s | technical name=AI | frames=%s | fps=%s | baked brightness=%.2f | physical pixels not acknowledged',scene['name'],count,PRODUCTION_MOVIE_FPS,gain)
+    return target,gain
+
+
 def stream_movie(x,info,poll,hybrid=False,cleanup='off'):
-    """Prefer controller playback. Do not reclaim an external override."""
+    """Prefer verified controller playback, falling back only from known safe state."""
     n=int(info['number_of_led'])
     if info.get('led_profile')!='RGBW' or not 1<=n<=1200: raise RuntimeError('Unsupported RGBW controller')
     x.ensure(); expected=x.fingerprint()
-    if expected[0]=='rt' and hybrid:
-        LOG.info('Already in RT; preserving active transport')
-        return stream_rt(x,info,poll,expected_start=expected)
-    if expected[0] not in ('movie','color','effect'): raise RuntimeError('Movie requires already lit tree; no power-on')
+    if expected[0] not in ('movie','color','effect','rt'): raise RuntimeError('Movie requires already lit tree; no power-on')
     layout=x.req('led/layout/full'); mapped_points(layout,n)
     ledger=movie_ledger(x.host)
     active=None; last_attempt=None; next_poll=0
-    LOG.info('Experimental MOVIE: %s; cleanup=%s; no global brightness writes','hybrid_auto' if hybrid else 'movie_auto',cleanup)
+    LOG.info('MOVIE automatic: %s; cleanup=%s; short name AI; 15 FPS; OFF upload transaction','hybrid_auto' if hybrid else 'movie_auto',cleanup)
     while not STOP.is_set():
         recover_rt(x,expected)
         now=datetime.now(timezone.utc)
-        if active and active[2]>.10 and (movie_gain(active[0],now)<active[2] or now>=active[3]):
-            LOG.info('MOVIE brightness boundary; safe handoff to RT')
-            return stream_rt(x,info,poll,initial=(active[0],active[1]),expected_start=expected)
+        candidate=None
+        if active and not playback_allowed(active[0],now):
+            LOG.info('MOVIE scene grace elapsed; switching to local RT recovery')
+            return stream_rt(x,info,poll,expected_start=expected)
+        if active and production_gain(active[0],now)!=active[2]:
+            candidate=(active[0],active[1])
+            LOG.info('MOVIE brightness transition: %.2f -> %.2f',active[2],production_gain(active[0],now))
         if time.monotonic()>=next_poll:
             next_poll=time.monotonic()+poll
-            try: candidate=prepare_candidate(last_attempt,layout,n)
+            try:
+                fresh=prepare_candidate(last_attempt,layout,n)
+                if fresh: candidate=fresh
             except Exception as exc:
-                LOG.warning('MOVIE feed rejected: %s',type(exc).__name__); candidate=None
-            if candidate:
-                scene,frames=candidate; last_attempt=scene['id']
-                now=datetime.now(timezone.utc)
-                try:
-                    expected=prepare_movie_capacity(x,scene,frames,n,expected,ledger,now,cleanup)
-                    expected,gain=movie_apply(x,scene,frames,n,expected,ledger,datetime.now(timezone.utc))
-                except (URLError,OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
-                    LOG.warning('MOVIE unavailable: %s: %s',type(exc).__name__,str(exc) if isinstance(exc,MovieUnavailable) else 'operation failed')
-                    # Never retry mutating operations after uncertain results. A changed
-                    # fingerprint (including OFF) raises here instead of forcing RT.
-                    recover_rt(x,expected)
-                    if hybrid:
-                        LOG.info('MOVIE -> RT fallback for this session; no further cleanup')
-                        cache_scene(scene)
-                        return stream_rt(x,info,poll,initial=candidate,expected_start=expected)
-                    LOG.warning('movie_auto keeps previous controller state; next new scene may be attempted')
-                else:
-                    active=(scene,frames,gain,movie_safe_until(now)); cache_scene(scene)
-            elif hybrid and active is None:
-                LOG.info('No initial valid movie scene; using continuous RT cache/fallback')
-                return stream_rt(x,info,poll,expected_start=expected)
+                LOG.warning('MOVIE feed rejected: %s',type(exc).__name__)
+        if candidate:
+            scene,frames=candidate; last_attempt=scene['id']
+            try:
+                expected,gain=production_movie(x,info,scene,frames,expected,ledger,datetime.now(timezone.utc),cleanup)
+            except MovieUnavailable as exc:
+                LOG.warning('MOVIE unavailable: %s',exc)
+                recover_rt(x,expected)
+                # Fallback is deliberately session-sticky, not an hourly write retry.
+                if hybrid or (active and production_gain(active[0],datetime.now(timezone.utc))<active[2]) or expected[0]=='rt':
+                    LOG.info('MOVIE -> RT fallback for this session; no further movie writes')
+                    cache_scene(scene)
+                    return stream_rt(x,info,poll,initial=candidate,expected_start=expected)
+                LOG.warning('movie_auto keeps previous safe movie; next fresh scene may be attempted')
+            else:
+                active=(scene,frames,gain); cache_scene(scene)
+        elif active is None and (hybrid or expected[0]=='rt'):
+            LOG.info('No initial valid movie scene; using continuous RT cache/fallback')
+            return stream_rt(x,info,poll,expected_start=expected)
         STOP.wait(min(3,max(.1,next_poll-time.monotonic())))
 
 
@@ -1163,7 +1255,7 @@ def run():
     if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto','movie_test','movie_test_color','movie_test_uuid','movie_test_off') or not 60<=poll<=600: raise ValueError('Invalid options')
     cleanup=cfg.get('movie_cleanup','off')
     if cleanup not in ('off','ai_only'): raise ValueError('Invalid movie_cleanup option')
-    x=Xled(host); LOG.info('Twinkly AI Director 1.2.5 | mode=%s',mode)
+    x=Xled(host); LOG.info('Twinkly AI Director 1.2.6 | mode=%s',mode)
     info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
     if mode=='diagnostic':
         LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')
