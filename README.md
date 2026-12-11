@@ -1,4 +1,4 @@
-# Twinkly AI Director — 1.2.0
+# Twinkly AI Director — 1.2.1
 
 Local, spatial animation playback for Twinkly RGBW lights in Home Assistant. The app uses the existing photographic map, renders frames locally and streams them over XLED RT. It can play the shared, externally generated AI scene feed or a built-in animation. No OpenAI API key or inbound internet access is required.
 
@@ -24,13 +24,14 @@ Example options (replace the example IP):
 twinkly_ip: "192.168.1.100"
 mode: hybrid_auto
 poll_seconds: 120
+movie_cleanup: 'off'
 ```
 
 For updates, refresh the app store and use Update when a new version appears. Back up your settings first. A local Samba installation and the repository installation are separate instances: stop the old one before starting the new one and re-enter its options. Do not run both.
 
 ### Option B — Samba / manual installation
 
-Download [Twinkly AI Director 1.2.0 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.2.0_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
+Download [Twinkly AI Director 1.2.1 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.2.1_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
 
 ## Compatibility and features
 
@@ -50,7 +51,7 @@ The strict JSON schema supports media (base64 GIF/PNG/WebP; max 192 KiB decoded,
 
 ## Tests and limitations
 
-Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. The 1.2.0 source adds experimental MOVIE/hybrid and mocked safety regression tests; run the suite locally. Supervisor store installation/build and physical 1.2.0 playback have not yet been verified. The 1.2.0 Samba ZIP contains the current add-on source and regression tests. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
+Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. The 1.2.1 source adds experimental MOVIE/hybrid and mocked safety regression tests; run the suite locally. Supervisor store installation/build and physical 1.2.1 playback have not yet been verified. The 1.2.1 Samba ZIP contains the current add-on source and regression tests. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
 
 ## Instalacja po polsku
 
@@ -63,11 +64,16 @@ The historical 0.1.0 integration remains under custom_components/twinkly_ai. It 
 Protocol reference: https://xled-docs.readthedocs.io/en/latest/rest_api.html
 
 
-## Experimental MOVIE and hybrid modes (1.2.0)
+## Experimental MOVIE and hybrid modes (1.2.1)
 
-- `movie_auto`: append a new spatially mapped RGBW movie using the validated feed (including GIFs), preserve every existing movie/playlist and verify the selected UUID by API. No continuous UDP when MOVIE succeeds.
+- `movie_auto`: append a new spatially mapped RGBW movie using the validated feed (including GIFs), preserve existing movies/playlists by default and verify the selected UUID by API. No continuous UDP when MOVIE succeeds.
 - `hybrid_auto`: prefer MOVIE. If memory, endpoint, upload or initial feed is unavailable, fall back to continuous RT **for the remainder of this add-on session**, only if a fresh read confirms the controller state is unchanged. An uncertain mode change pauses instead of overriding the user. Restart the add-on to try MOVIE again.
 - Movies are rendered at 25 FPS, WRGB, with the current scene brightness baked into the frames. A running add-on switches to capped RT before a lower daypart brightness ceiling. If the add-on is stopped or loses control while MOVIE runs, the controller can keep playing the baked brightness; use RT if strict offline night dimming is required.
-- No deletion, overwrite, power-on or global brightness writes. The finite movie storage fills eventually; safe individual removal was not verified. Locally confirmed identical uploads may be reused. A failed upload may reserve an unused slot; no automatic destructive cleanup.
+- No deletion by default; optional AI-only cleanup is described below. No overwrite, power-on or global brightness writes. The finite movie storage fills eventually; safe individual removal was not verified. Locally confirmed identical uploads may be reused. A failed upload may reserve an unused slot; no automatic destructive cleanup.
 - Manual OFF, brightness changes or selection of another movie pause the add-on. Read-only retries renew expired authentication. Physical playback and firmware-specific movie upload are not yet verified.
 - First test with lights already on, official app closed, and no competing automation. Use `probe` to read free frames; then select `hybrid_auto` and restart. Expect `MOVIE confirmed` or `MOVIE -> RT fallback` in the logs. Existing `rt_auto` remains available.
+
+
+## 1.2.1: optional AI-only movie memory cleanup
+
+Set `movie_cleanup: ai_only` with `mode: hybrid_auto` or `movie_auto` to enable reclaiming memory only when needed. The default `off` never deletes movies. The XLED API deletes ALL movies and the playlist, and requires a mode other than movie/playlist. Consequently the add-on refuses cleanup if any film is unknown, unbacked, has unexpected metadata, or the playlist is not confirmed empty. Every new uploaded movie is archived as exact WRGB bytes under /data/movie-archive and checked against its locally recorded SHA-256. Films uploaded before 1.2.1 without these archives are protected as well. If the active movie is ours, the add-on briefly switches to the existing color mode, checks the inventory and empty playlist again, issues DELETE once, verifies empty inventory, and uploads the next movie. No power-on or global brightness writes; an ambiguous state change pauses. Other clients must be closed during cleanup: the controller API has no transactional lock. Existing archives are retained locally and may consume disk space over time. Hardware support and physical playback are experimental. If cleanup is refused, hybrid mode falls back to RT only when the controller state is unchanged.
