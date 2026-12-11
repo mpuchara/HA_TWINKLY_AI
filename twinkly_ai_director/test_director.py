@@ -370,4 +370,94 @@ class MovieDiagnosticTests(unittest.TestCase):
             d.movie_test(x,{'number_of_led':2,'led_profile':'RGBW'})
         self.assertEqual(x.writes,[])
 
+
+class ColorMovieDiagnosticTests(unittest.TestCase):
+    class Controller:
+        host='192.168.1.2'
+        movie_path='movies/current'
+        original='6da7e760-5c53-47a8-af8c-801a2374f22b'
+        def __init__(self,free=771,reject=False,ambiguous=False):
+            self.free=free; self.reject=reject; self.ambiguous=ambiguous
+            self.mode='movie'; self.selected=self.original
+            self.rows=[dict(unique_id=self.original,id=0,descriptor_type='rgbw_raw',leds_per_frame=2,frames_number=75,fps=15)]
+            self.writes=[]
+        def ensure(self): pass
+        def fingerprint(self):
+            if self.mode=='off': return ['off']
+            return [self.mode,self.selected if self.mode=='movie' else {'red':10,'green':20,'blue':30},'enabled',36]
+        def guarded(self,expected):
+            if self.fingerprint()!=expected or self.mode=='off': raise RuntimeError('Manual override')
+        def current_movie(self): return self.selected
+        def req(self,path,method='GET',data=None,headers=None):
+            if method=='GET':
+                if path=='fw/version': return {'version':'2.11.0'}
+                if path=='led/layout/full': return {}
+                if path=='led/color': return {'red':10,'green':20,'blue':30,'code':1000}
+                if path=='movies': return {'movies':[r.copy() for r in self.rows],'available_frames':self.free,'max_capacity':1691}
+                raise AssertionError(path)
+            self.writes.append((path,method,data))
+            if path=='led/mode':
+                self.mode=data['mode']; return {}
+            if path=='movies/new':
+                if self.mode!='color': raise AssertionError('creation must be outside MOVIE')
+                if self.reject:
+                    if self.ambiguous: self.free-=1
+                    raise d.HTTPError('http://test.invalid',400,'Rejected',None,None)
+                self.pending=dict(data,id=1); return {}
+            if path=='movies/full':
+                self.rows.append(self.pending); self.free-=self.pending['frames_number']; return {'frames_number':len(data)//8}
+            if path=='movies/current':
+                self.selected=next(r['unique_id'] for r in self.rows if r['id']==data['id']); return {}
+            raise AssertionError(path)
+
+    def perform(self,x):
+        # 150 nonidentical frames; downsample to 75.
+        source=[bytes([0,5+i%13,0,0,0,0,20,0]) for i in range(150)]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)), patch.object(d,'mapped_points'), patch.object(d,'checked_frames',return_value=source):
+            d.movie_test_color(x,{'number_of_led':2,'led_profile':'RGBW','fw_family':'AB'})
+
+    def test_color_test_upload_and_select(self):
+        x=self.Controller()
+        self.perform(x)
+        self.assertEqual([(w[0],w[1]) for w in x.writes],[('led/mode','POST'),('movies/new','POST'),('movies/full','POST'),('movies/current','POST'),('led/mode','POST')])
+        self.assertEqual(x.writes[0][2],{'mode':'color'})
+        self.assertEqual(x.writes[1][2]['frames_number'],75)
+        self.assertEqual(x.writes[1][2]['fps'],15)
+        self.assertEqual(len(x.writes[2][2]),75*8)
+        self.assertEqual(x.mode,'movie')
+        self.assertNotEqual(x.selected,x.original)
+
+    def test_color_test_rejected_restores_original(self):
+        x=self.Controller(reject=True)
+        self.perform(x)
+        self.assertEqual([w[0] for w in x.writes],['led/mode','movies/new','led/mode'])
+        self.assertEqual(x.mode,'movie')
+        self.assertEqual(x.selected,x.original)
+
+    def test_color_test_ambiguous_stops(self):
+        x=self.Controller(reject=True,ambiguous=True)
+        with self.assertRaisesRegex(RuntimeError,'inventory changed'): self.perform(x)
+        self.assertEqual([w[0] for w in x.writes],['led/mode','movies/new'])
+        self.assertEqual(x.mode,'color')
+
+    def test_color_test_capacity_no_writes(self):
+        x=self.Controller(free=74)
+        self.perform(x)
+        self.assertEqual(x.writes,[])
+
+    def test_color_test_off_no_writes(self):
+        x=self.Controller(); x.mode='off'
+        with self.assertRaisesRegex(RuntimeError,'already lit'): self.perform(x)
+        self.assertEqual(x.writes,[])
+
+    def test_native_optional_hints(self):
+        scene=d.rt_scene()
+        hinted={**scene,'projection':'xy','flip_y':True,'white_channel':True}
+        self.assertEqual(d.validate(hinted),hinted)
+        self.assertEqual(d.render(scene,LAYOUT,600),d.render(hinted,LAYOUT,600))
+        for bad in ({'projection':'unknown'},{'flip_y':1},{'white_channel':'true'},{'unexpected':True}):
+            with self.assertRaises(ValueError): d.validate({**scene,**bad})
+        invalid={**hinted}; del invalid['palette']
+        with self.assertRaises(ValueError): d.validate(invalid)
+
 if __name__=='__main__': unittest.main()
