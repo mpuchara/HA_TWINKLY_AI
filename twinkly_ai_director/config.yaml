@@ -1,5 +1,5 @@
 name: Twinkly AI Director
-version: '1.2.5'
+version: '1.2.6'
 slug: twinkly_ai_director
 description: Local RGBW animation renderer for ChatGPT scene feed
 url: https://github.com/mpuchara/HA_TWINKLY_AI
