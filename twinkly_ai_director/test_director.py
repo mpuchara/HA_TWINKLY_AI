@@ -195,4 +195,108 @@ class MovieTests(unittest.TestCase):
             d.movie_apply(x,self.scene,self.frames,2,self.expected,self.ledger,self.now)
         self.assertEqual(x.writes,[])
 
+
+class CleanupTests(MovieTests):
+    # Reuse the base regression fixtures but test the destructive path with
+    # a controller that refuses DELETE in movie mode.
+    class CleanupController(MovieTests.MovieController):
+        def __init__(self):
+            super().__init__(free=1)
+            self.playlist=[]
+            self.color={'red':10,'green':20,'blue':30,'code':1000}
+            self.capacity=200
+        def req(self,path,method='GET',data=None,headers=None):
+            if path=='movies' and method=='GET':
+                return {'movies':self.entries[:],'available_frames':self.free,'max_capacity':self.capacity}
+            if path=='playlist' and method=='GET': return {'entries':self.playlist[:]}
+            if path=='led/color' and method=='GET': return self.color.copy()
+            if path=='led/mode' and method=='POST':
+                self.writes.append((path,method,data))
+                self.state=['color',{'red':10,'green':20,'blue':30},'enabled',36]
+                return {}
+            if path=='movies' and method=='DELETE':
+                assert self.state[0] not in ('movie','playlist')
+                self.writes.append((path,method,data))
+                self.entries=[]; self.free=self.capacity
+                return {}
+            return super().req(path,method,data,headers)
+
+    def owned_controller(self):
+        x=self.CleanupController()
+        raw=b''.join(self.frames)
+        sid=str(d.uuid.uuid4())
+        digest=d.hashlib.sha256(raw).hexdigest()
+        d.archive_movie(sid,raw,digest)
+        self.ledger['owned'][sid]=digest
+        x.entries=[{'unique_id':sid,'id':0,'descriptor_type':'rgbw_raw','leds_per_frame':2,'frames_number':2,'fps':25}]
+        x.state=['movie',sid,'enabled',36]
+        return x
+
+    def prepare(self,x,policy='ai_only'):
+        return d.prepare_movie_capacity(x,self.scene,self.frames,2,x.state[:],self.ledger,self.now,policy)
+
+    def test_cleanup_owned_and_reupload(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)), patch.object(d,'movie_gain',return_value=1.0):
+            x=self.owned_controller()
+            baseline=self.prepare(x)
+            self.assertEqual(baseline[0],'color')
+            self.assertEqual(x.entries,[])
+            self.assertEqual([w[:2] for w in x.writes],[('led/mode','POST'),('movies','DELETE')])
+            after,gain=d.movie_apply(x,self.scene,self.frames,2,baseline,self.ledger,self.now)
+            self.assertEqual(after[0],'movie')
+            self.assertEqual(len(x.entries),1)
+            self.assertEqual(len(list((Path(tmp)/'movie-archive').glob('*.wrgb'))),2)
+
+    def test_cleanup_foreign_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)):
+            x=self.owned_controller()
+            x.entries.append(dict(x.entries[0],unique_id=str(d.uuid.uuid4()),id=1))
+            with self.assertRaises(d.MovieUnavailable): self.prepare(x)
+            self.assertEqual(x.writes,[])
+
+    def test_cleanup_playlist_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)):
+            x=self.owned_controller(); x.playlist=[{'unique_id':x.state[1],'duration':12}]
+            with self.assertRaises(d.MovieUnavailable): self.prepare(x)
+            self.assertEqual(x.writes,[])
+
+    def test_cleanup_missing_backup_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)):
+            x=self.owned_controller()
+            (Path(tmp)/'movie-archive'/(x.state[1]+'.wrgb')).unlink()
+            with self.assertRaises(d.MovieUnavailable): self.prepare(x)
+            self.assertEqual(x.writes,[])
+
+    def test_cleanup_corrupt_backup_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)):
+            x=self.owned_controller()
+            (Path(tmp)/'movie-archive'/(x.state[1]+'.wrgb')).write_bytes(b'bad')
+            with self.assertRaises(d.MovieUnavailable): self.prepare(x)
+            self.assertEqual(x.writes,[])
+
+    def test_cleanup_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)):
+            x=self.owned_controller()
+            self.assertEqual(self.prepare(x,'off'),x.state)
+            self.assertEqual(x.writes,[])
+
+    def test_cleanup_enough_space_no_writes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)):
+            x=self.owned_controller(); x.free=10
+            self.assertEqual(self.prepare(x),x.state)
+            self.assertEqual(x.writes,[])
+
+    def test_cleanup_inventory_race_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)):
+            x=self.owned_controller()
+            original=x.req
+            def race(path,method='GET',data=None,headers=None):
+                out=original(path,method,data,headers)
+                if path=='led/mode' and method=='POST':
+                    x.entries.append(dict(x.entries[0],unique_id=str(d.uuid.uuid4()),id=1))
+                return out
+            with patch.object(x,'req',side_effect=race):
+                with self.assertRaises(d.MovieUnavailable): self.prepare(x)
+            self.assertFalse(any(w[1]=='DELETE' for w in x.writes))
+
 if __name__=='__main__': unittest.main()
