@@ -1,24 +1,18 @@
 {
-  "id": "e713ac84-56b2-4c91-a803-2f97d06be451",
-  "name": "Emerald Candy Spiral",
-  "pattern": "spiral",
+  "id": "4a19f32e-8b76-4c50-a1d9-ef703b286c45",
+  "name": "Golden Winter Snow",
+  "pattern": "snow",
   "palette": [
     [
+      210,
+      95,
       0,
-      190,
-      65,
-      0
-    ],
-    [
-      0,
-      255,
-      90,
       0
     ],
     [
       255,
+      160,
       0,
-      20,
       0
     ],
     [
@@ -28,16 +22,22 @@
       255
     ],
     [
-      255,
-      150,
       0,
+      160,
+      255,
+      0
+    ],
+    [
+      220,
+      0,
+      100,
       0
     ]
   ],
+  "brightness": 1,
+  "cycles": 2,
   "projection": "xy",
   "flip_y": true,
   "white_channel": true,
-  "brightness": 1,
-  "cycles": 2,
-  "expires_at": "2026-12-11T20:58:00Z"
+  "expires_at": "2026-12-11T20:57:27Z"
 }
