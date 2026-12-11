@@ -42,7 +42,7 @@ OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
     headers=dict(headers or {})
     headers.setdefault('Accept','application/json')
-    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.4')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.5')
     if isinstance(payload,dict):
         payload=json.dumps(payload,separators=(',',':')).encode()
         headers['Content-Type']='application/json'
@@ -227,7 +227,7 @@ def test_scene():
     return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 def fetch_scene():
-    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.4'},limit=270336)
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.5'},limit=270336)
     if s=={}: return None
     try: return validate(s)
     except (TypeError,ValueError,AttributeError) as exc:
@@ -945,6 +945,168 @@ def movie_test_color(x,info,uuid_test=False):
     LOG.info('MOVIE COLOR TEST complete; test movie stays selected. Change mode to resume automation.')
 
 
+
+class LibraryMovieTransport:
+    """Use XLED 0.7.0 low-level methods with the already verified LAN token.
+
+    The transport is intentionally bounded, with no redirects, proxy, new
+    login, automatic retries or high-level upload/clear operations.
+    """
+    def __init__(self,x):
+        import requests
+        from xled.control import ControlInterface
+        from importlib.metadata import version
+        self.requests=requests
+        self.client=ControlInterface(x.host)
+        self.session=requests.Session()
+        self.session.trust_env=False
+        self.session.headers['X-Auth-Token']=x.token
+        base=x.base
+        session=self.session
+        class BoundSession:
+            def post(self,path,**kwargs):
+                if path not in ('movies/new','movies/full'):
+                    raise RuntimeError('Unexpected library write path')
+                return session.post(base+path,timeout=25,allow_redirects=False,**kwargs)
+        self.client._session=BoundSession()
+        LOG.info('MOVIE OFF TEST: xled library=%s; shared verified token; no retries or deletes',version('xled'))
+    def create(self,payload):
+        try:
+            response=self.client.set_movies_new(payload['name'],payload['unique_id'],payload['descriptor_type'],payload['leds_per_frame'],payload['frames_number'],payload['fps'])
+            response.raise_for_status()
+            return dict(response)
+        except self.requests.HTTPError as exc:
+            response=exc.response
+            if response is not None and response.status_code==400:
+                try: code=response.json().get('code')
+                except (ValueError,TypeError,AttributeError): code=None
+                LOG.warning('MOVIE OFF TEST library creation HTTP 400 application code=%s',code if type(code) is int else 'unknown')
+                raise HTTPError('http://controller.invalid/movies/new',400,'Rejected',None,None) from None
+            raise
+    def upload(self,raw):
+        import io
+        response=self.client.set_movies_full(io.BytesIO(raw))
+        response.raise_for_status()
+        return dict(response)
+    def close(self):
+        self.session.close()
+
+
+def movie_test_off(x,info):
+    """Explicit one-shot OFF diagnostic. Never delete or overwrite movies."""
+    n=int(info['number_of_led'])
+    if info.get('led_profile')!='RGBW' or not 1<=n<=1200:
+        raise RuntimeError('OFF test requires RGBW')
+    x.ensure()
+    original=x.fingerprint()
+    if original[0]!='movie':
+        raise RuntimeError('OFF test requires an already lit tree in MOVIE; select an app movie first')
+    version=x.req('fw/version').get('version','unknown')
+    layout=x.req('led/layout/full'); mapped_points(layout,n)
+    listing=x.req('movies')
+    playlist=x.req('playlist')
+    rows=listing['movies']
+    max_movies=info.get('max_movies')
+    limit=min(16,max_movies) if type(max_movies) is int and max_movies>0 else 15
+    LOG.info('MOVIE OFF TEST firmware=%s family=%s LEDs=%s bytes_per_led=%s max_movies_reported=%s conservative_limit=%s stored=%s free_frames=%s max_capacity=%s playlist_entries=%s',version,info.get('fw_family'),n,info.get('bytes_per_led'),max_movies,limit,len(rows),listing.get('available_frames'),listing.get('max_capacity'),len(playlist['entries']))
+    try:
+        config=x.req('led/config')
+        strings=config.get('strings',[])
+        LOG.info('MOVIE OFF TEST LED config: string_count=%s string_led_counts=%s',len(strings),[row.get('len',row.get('number_of_led')) for row in strings])
+    except (HTTPError,ValueError,TypeError,KeyError,AttributeError):
+        LOG.info('MOVIE OFF TEST LED config unavailable')
+    count=75; fps=15
+    if len(rows)>=limit or int(listing['available_frames'])<=count:
+        LOG.warning('MOVIE OFF TEST SUMMARY: SKIPPED capacity or movie slot limit; no writes')
+        return
+    base=rt_scene(); base['brightness']=.08
+    source=checked_frames(base,layout,n)
+    frames=[source[i*len(source)//count] for i in range(count)]
+    if not spatially_varied(frames) or len(set(frames))<2 or any(len(f)!=4*n for f in frames):
+        raise RuntimeError('Invalid OFF diagnostic frames')
+    raw=b''.join(frames); digest=hashlib.sha256(raw).hexdigest()
+    ledger=movie_ledger(x.host)
+    def guard_off(selection=True):
+        if STOP.is_set() or x.req('led/mode')['mode']!='off':
+            raise RuntimeError('OFF diagnostic interrupted or mode changed; paused')
+        brightness=x.req('led/out/brightness')
+        if [brightness.get('mode'),brightness.get('value')]!=original[2:]:
+            raise RuntimeError('Brightness changed during OFF diagnostic; paused')
+        if selection and x.current_movie()!=original[1]:
+            raise RuntimeError('Movie selection changed during OFF diagnostic; paused')
+        if x.req('playlist')!=playlist:
+            raise RuntimeError('Playlist changed during OFF diagnostic; paused')
+    def unchanged():
+        guard_off()
+        if x.req('movies')!=listing:
+            raise RuntimeError('Movie inventory changed during OFF diagnostic; paused')
+    x.guarded(original)
+    if x.req('movies')!=listing or x.req('playlist')!=playlist:
+        raise RuntimeError('Inventory or playlist changed before OFF; paused')
+    x.guarded(original)
+    LOG.info('MOVIE OFF TEST: intentionally switching lit tree to OFF for one diagnostic run')
+    x.req('led/mode','POST',{'mode':'off'})
+    unchanged()
+    results={}
+    for label,name in (('native_off','AI Color Test 15'),('native_short','AI'),('library_short','AI')):
+        unchanged()
+        sid=str(uuid.uuid4())
+        if any(uid(row['unique_id'])==sid for row in rows):
+            raise RuntimeError('Fresh movie UUID collision')
+        payload={'name':name,'unique_id':sid,'descriptor_type':'rgbw_raw','leds_per_frame':n,'frames_number':count,'fps':fps}
+        LOG.info('MOVIE OFF TEST %s request JSON: %s',label,json.dumps(payload,separators=(',',':')))
+        lib=None
+        try:
+            if label=='library_short':
+                lib=LibraryMovieTransport(x)
+            try:
+                created=lib.create(payload) if lib else x.req('movies/new','POST',payload)
+            except HTTPError as exc:
+                if exc.code!=400: raise
+                unchanged()
+                results[label]='REJECTED HTTP 400'
+                LOG.warning('MOVIE OFF TEST %s rejected; inventory unchanged',label)
+                continue
+            LOG.info('MOVIE OFF TEST creation response code=%s id=%s',created.get('code'),created.get('id'))
+            if created.get('code')!=1000:
+                raise RuntimeError('Movie creation not confirmed')
+            guard_off()
+            uploaded=lib.upload(raw) if lib else x.req('movies/full','POST',raw,{'Content-Type':'application/octet-stream'})
+            if uploaded.get('code')!=1000 or ('frames_number' in uploaded and int(uploaded['frames_number'])!=count):
+                raise RuntimeError('Movie upload not confirmed')
+            guard_off(selection=False)
+            after=x.req('movies')
+            new=[row for row in after['movies'] if uid(row['unique_id'])==sid]
+            old=[row for row in after['movies'] if uid(row['unique_id'])!=sid]
+            if old!=rows or len(new)!=1:
+                raise RuntimeError('Movie inventory not confirmed; no further writes')
+            row=new[0]
+            if any(row.get(k)!=payload[k] for k in ('descriptor_type','leds_per_frame','frames_number','fps')):
+                raise RuntimeError('New movie metadata mismatch')
+            archive_movie(sid,raw,digest); record_movie(ledger,sid,digest)
+            guard_off(selection=False)
+            if x.req('movies')!=after:
+                raise RuntimeError('Inventory changed before selection')
+            x.req(x.movie_path,'POST',{'id':int(row['id'])})
+            # Selection may itself enter MOVIE; do not override another mode.
+            state=x.fingerprint()
+            target=['movie',sid,*original[2:]]
+            if state==['off']:
+                guard_off(selection=False)
+                if x.current_movie()!=sid: raise RuntimeError('New movie selection unverified')
+                x.req('led/mode','POST',{'mode':'movie'})
+            x.guarded(target)
+            results[label]='CONFIRMED'
+            LOG.info('MOVIE OFF TEST SUMMARY: %s; physical pixels not acknowledged',results)
+            return
+        finally:
+            if lib is not None: lib.close()
+    unchanged()
+    x.req('led/mode','POST',{'mode':'movie'})
+    x.guarded(original)
+    LOG.info('MOVIE OFF TEST SUMMARY: %s; original movie restored and verified',results)
+
+
 def stream_movie(x,info,poll,hybrid=False,cleanup='off'):
     """Prefer controller playback. Do not reclaim an external override."""
     n=int(info['number_of_led'])
@@ -995,10 +1157,10 @@ def stream_movie(x,info,poll,hybrid=False,cleanup='off'):
 
 def run():
     cfg=json.loads((DATA/'options.json').read_text()); host=checked_ip(cfg['twinkly_ip']); mode=cfg['mode']; poll=int(cfg['poll_seconds'])
-    if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto','movie_test','movie_test_color','movie_test_uuid') or not 60<=poll<=600: raise ValueError('Invalid options')
+    if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto','movie_test','movie_test_color','movie_test_uuid','movie_test_off') or not 60<=poll<=600: raise ValueError('Invalid options')
     cleanup=cfg.get('movie_cleanup','off')
     if cleanup not in ('off','ai_only'): raise ValueError('Invalid movie_cleanup option')
-    x=Xled(host); LOG.info('Twinkly AI Director 1.2.4 | mode=%s',mode)
+    x=Xled(host); LOG.info('Twinkly AI Director 1.2.5 | mode=%s',mode)
     info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
     if mode=='diagnostic':
         LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')
@@ -1006,6 +1168,9 @@ def run():
     if info.get('led_profile')!='RGBW': raise RuntimeError('Expected RGBW device')
     if mode=='probe':
         probe(x)
+        return
+    if mode=='movie_test_off':
+        movie_test_off(x,info)
         return
     if mode=='movie_test_uuid':
         movie_test_color(x,info,uuid_test=True)
