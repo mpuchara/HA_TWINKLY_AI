@@ -42,7 +42,7 @@ OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
     headers=dict(headers or {})
     headers.setdefault('Accept','application/json')
-    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.1')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.2')
     if isinstance(payload,dict):
         payload=json.dumps(payload,separators=(',',':')).encode()
         headers['Content-Type']='application/json'
@@ -226,7 +226,7 @@ def test_scene():
     return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 def fetch_scene():
-    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.1'},limit=270336)
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.2'},limit=270336)
     if s=={}: return None
     try: return validate(s)
     except (TypeError,ValueError,AttributeError) as exc:
@@ -635,7 +635,7 @@ def cleanup_snapshot(x,ledger,n):
             count=row['frames_number']
             if (sid in seen or not isinstance(digest,str) or len(digest)!=64
                 or row.get('descriptor_type')!='rgbw_raw' or row.get('leds_per_frame')!=n
-                or type(count) is not int or not 1<=count<=750 or row.get('fps')!=FPS):
+                or type(count) is not int or not 1<=count<=750 or row.get('fps') not in MOVIE_TEST_FPS):
                 raise ValueError('Unknown movie')
             path=DATA/'movie-archive'/(sid+'.wrgb')
             if path.stat().st_size!=count*n*4 or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
@@ -692,8 +692,18 @@ def prepare_movie_capacity(x,scene,frames,n,expected,ledger,now,cleanup):
     return expected
 
 
-def movie_apply(x,scene,frames,n,expected,ledger,now):
+class MovieTestRejected(MovieUnavailable):
+    """Explicit HTTP 400 at creation, with unchanged mode and inventory."""
+
+
+MOVIE_TEST_FPS=(10,15,20,25)
+MOVIE_TEST_FRAMES=40
+
+
+def movie_apply(x,scene,frames,n,expected,ledger,now,fps=FPS,diagnostic=False):
     """Append only; optional cleanup is guarded separately."""
+    if fps not in MOVIE_TEST_FPS or (not diagnostic and fps!=FPS):
+        raise ValueError('Unsupported movie FPS')
     if expected[0] not in ('movie','color','effect'):
         raise MovieUnavailable('Movie requires a lit non-RT mode')
     validate(scene)
@@ -714,7 +724,7 @@ def movie_apply(x,scene,frames,n,expected,ledger,now):
             except (KeyError,ValueError,TypeError): continue
         return None
     def matches(row):
-        return row is not None and row.get('descriptor_type')=='rgbw_raw' and int(row.get('leds_per_frame',-1))==n and int(row.get('frames_number',-1))==len(scaled) and int(row.get('fps',-1))==FPS
+        return row is not None and row.get('descriptor_type')=='rgbw_raw' and int(row.get('leds_per_frame',-1))==n and int(row.get('frames_number',-1))==len(scaled) and int(row.get('fps',-1))==fps
     match=find(entries)
     if match is not None:
         if ledger['owned'].get(sid)!=digest or not matches(match):
@@ -723,7 +733,18 @@ def movie_apply(x,scene,frames,n,expected,ledger,now):
         if len(entries)>=16 or int(listing['available_frames'])<len(scaled):
             raise MovieUnavailable('Insufficient movie capacity; existing films preserved')
         x.guarded(expected)
-        x.req('movies/new','POST',{'name':scene['name'],'unique_id':sid,'descriptor_type':'rgbw_raw','leds_per_frame':n,'frames_number':len(scaled),'fps':FPS})
+        payload={'name':scene['name'],'unique_id':sid,'descriptor_type':'rgbw_raw','leds_per_frame':n,'frames_number':len(scaled),'fps':fps}
+        LOG.info('MOVIE create: descriptor=%s LEDs=%s frames=%s fps=%s bytes=%s free_frames=%s stored=%s',payload['descriptor_type'],n,len(scaled),fps,len(raw),listing['available_frames'],len(entries))
+        try:
+            x.req('movies/new','POST',payload)
+        except HTTPError as exc:
+            if not diagnostic or exc.code!=400: raise
+            # Continue to a different FPS only after explicit rejection and a
+            # fresh identical inventory, including capacity and controller state.
+            x.guarded(expected)
+            if x.req('movies')!=listing:
+                raise RuntimeError('Movie inventory changed after rejected creation; paused') from exc
+            raise MovieTestRejected('HTTP 400 at movies/new; inventory unchanged') from exc
         x.guarded(expected)
         result=x.req('movies/full','POST',raw,{'Content-Type':'application/octet-stream'})
         if 'frames_number' in result and int(result['frames_number'])!=len(scaled):
@@ -745,8 +766,66 @@ def movie_apply(x,scene,frames,n,expected,ledger,now):
         after=x.fingerprint()
     if after!=['movie',sid,*expected[2:]]:
         raise RuntimeError('Movie selection or brightness not confirmed; paused')
-    LOG.info('MOVIE confirmed: %s | id=%s | frames=%s | fps=%s | baked brightness=%.2f | physical pixels not acknowledged',scene['name'],sid,len(scaled),FPS,gain)
+    LOG.info('MOVIE confirmed: %s | id=%s | frames=%s | fps=%s | baked brightness=%.2f | physical pixels not acknowledged',scene['name'],sid,len(scaled),fps,gain)
     return after,gain
+
+
+
+def movie_test(x,info):
+    """One bounded, append-only diagnostic sweep; no cleanup or global writes."""
+    n=int(info['number_of_led'])
+    if info.get('led_profile')!='RGBW' or not 1<=n<=1200:
+        raise RuntimeError('Movie test requires RGBW')
+    x.ensure()
+    expected=x.fingerprint()
+    if expected[0]!='movie':
+        raise RuntimeError('Movie test requires an already lit tree in MOVIE; select an app movie first')
+    version=x.req('fw/version').get('version','unknown')
+    layout=x.req('led/layout/full')
+    mapped_points(layout,n)
+    listing=x.req('movies')
+    formats=[{k:row.get(k) for k in ('descriptor_type','leds_per_frame','frames_number','fps')} for row in listing['movies']]
+    LOG.info('MOVIE TEST firmware=%s family=%s LEDs=%s reported frame_rate=%s free_frames=%s max_capacity=%s existing_formats=%s',version,info.get('fw_family'),n,info.get('frame_rate'),listing.get('available_frames'),listing.get('max_capacity'),formats)
+    base=rt_scene()
+    base['brightness']=.08
+    source=checked_frames(base,layout,n)
+    # Identical 40 frames and byte count for every FPS, so only FPS varies.
+    frames=[source[i*len(source)//MOVIE_TEST_FRAMES] for i in range(MOVIE_TEST_FRAMES)]
+    if not spatially_varied(frames) or len(set(frames))<2:
+        raise RuntimeError('Movie test frames not spatially or temporally varied')
+    ledger=movie_ledger(x.host)
+    results={}
+    for fps in MOVIE_TEST_FPS:
+        if STOP.is_set(): return
+        x.ensure(); x.guarded(expected)
+        inventory=x.req('movies')
+        scene={**base,'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/movie-test-v1/'+str(fps))),
+               'name':'AI Movie Test '+str(fps),
+               'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
+        digest=hashlib.sha256(b''.join(frames)).hexdigest()
+        sid=str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/movie/'+uid(scene['id'])+'/'+digest))
+        existing=any(row.get('unique_id','').lower()==sid for row in inventory['movies'])
+        if not existing and (len(inventory['movies'])>=16 or int(inventory['available_frames'])<len(frames)):
+            results[fps]='SKIPPED capacity'
+            LOG.warning('MOVIE TEST fps=%s SKIPPED: insufficient memory or slots; no deletion',fps)
+            continue
+        LOG.info('MOVIE TEST fps=%s START frames=%s duration=%.2fs bytes=%s free_frames=%s',fps,len(frames),len(frames)/fps,len(frames)*n*4,inventory['available_frames'])
+        try:
+            expected,_=movie_apply(x,scene,frames,n,expected,ledger,datetime.now(timezone.utc),fps=fps,diagnostic=True)
+        except MovieTestRejected:
+            results[fps]='REJECTED HTTP 400'
+            LOG.warning('MOVIE TEST fps=%s REJECTED HTTP 400 at creation; no upload; inventory unchanged',fps)
+            continue
+        except Exception as exc:
+            LOG.error('MOVIE TEST fps=%s STOPPED: %s; no further writes',fps,type(exc).__name__)
+            raise
+        results[fps]='CONFIRMED'
+        LOG.info('MOVIE TEST fps=%s CONFIRMED via API; observe physical LEDs; holding 5 seconds',fps)
+        for _ in range(5):
+            if STOP.wait(1): return
+            x.ensure(); x.guarded(expected)
+    LOG.info('MOVIE TEST SUMMARY: %s',results)
+    LOG.info('MOVIE TEST complete; last confirmed test film (if any) remains selected; no further writes. Change mode to resume automation.')
 
 
 def stream_movie(x,info,poll,hybrid=False,cleanup='off'):
@@ -799,10 +878,10 @@ def stream_movie(x,info,poll,hybrid=False,cleanup='off'):
 
 def run():
     cfg=json.loads((DATA/'options.json').read_text()); host=checked_ip(cfg['twinkly_ip']); mode=cfg['mode']; poll=int(cfg['poll_seconds'])
-    if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto') or not 60<=poll<=600: raise ValueError('Invalid options')
+    if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto','movie_test') or not 60<=poll<=600: raise ValueError('Invalid options')
     cleanup=cfg.get('movie_cleanup','off')
     if cleanup not in ('off','ai_only'): raise ValueError('Invalid movie_cleanup option')
-    x=Xled(host); LOG.info('Twinkly AI Director 1.2.1 | mode=%s',mode)
+    x=Xled(host); LOG.info('Twinkly AI Director 1.2.2 | mode=%s',mode)
     info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
     if mode=='diagnostic':
         LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')
@@ -810,6 +889,9 @@ def run():
     if info.get('led_profile')!='RGBW': raise RuntimeError('Expected RGBW device')
     if mode=='probe':
         probe(x)
+        return
+    if mode=='movie_test':
+        movie_test(x,info)
         return
     if mode in ('movie_auto','hybrid_auto'):
         stream_movie(x,info,poll,hybrid=mode=='hybrid_auto',cleanup=cleanup)
