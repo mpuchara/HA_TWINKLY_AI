@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.4 — UUID v4 movie compatibility diagnostic
+
+- New `movie_test_uuid`: same 75 mapped RGBW frames at 15 FPS from COLOR mode, fresh UUID v4 lowercase first, uppercase only after explicit HTTP 400 and unchanged inventory/selection. Stop after first success; at most one new film per run.
+- Log exact movie metadata JSON and bounded response information without logging auth tokens or arbitrary response values.
+- Canonicalize UUID for ownership and playback checks regardless of case. No deletions in diagnostics. Clean rejection restores original movie; ambiguous writes stop.
+- Existing automatic modes retain deterministic UUID v5 until compatibility is established. Prior diagnostics and procedural schema fix remain available.
+
 ## 1.2.3 — COLOR-mode movie diagnostic
 
 - New `movie_test_color`: guarded MOVIE → COLOR transition, then one 75-frame RGBW upload at 15 FPS (5 seconds), matching parameters observed on the AB controller with firmware 2.11.0.
