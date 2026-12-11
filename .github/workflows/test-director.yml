@@ -24,3 +24,5 @@ jobs:
         working-directory: twinkly_ai_director
       - run: python -m unittest -v test_director
         working-directory: twinkly_ai_director
+      - name: Build add-on image (amd64)
+        run: docker build --build-arg BUILD_ARCH=amd64 --build-arg BUILD_VERSION=1.2.5 -t twinkly-director-ci:1.2.5 twinkly_ai_director
