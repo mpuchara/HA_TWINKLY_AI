@@ -9,6 +9,6 @@ LABEL io.hass.name="Twinkly AI Director" \
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 RUN apk add --no-cache tzdata
-RUN pip install --no-cache-dir --only-binary=:all: Pillow==12.3.0
+RUN pip install --no-cache-dir --only-binary=:all: Pillow==12.3.0 xled==0.7.0
 COPY director.py renderer.py media.py /app/
 CMD ["python", "-u", "/app/director.py"]
