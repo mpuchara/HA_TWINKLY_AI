@@ -42,7 +42,7 @@ OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
     headers=dict(headers or {})
     headers.setdefault('Accept','application/json')
-    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.0')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.1')
     if isinstance(payload,dict):
         payload=json.dumps(payload,separators=(',',':')).encode()
         headers['Content-Type']='application/json'
@@ -226,7 +226,7 @@ def test_scene():
     return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 def fetch_scene():
-    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.0'},limit=270336)
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.1'},limit=270336)
     if s=={}: return None
     try: return validate(s)
     except (TypeError,ValueError,AttributeError) as exc:
@@ -608,8 +608,92 @@ def movie_frames(scene,frames,now):
     return scaled,gain
 
 
+
+def archive_movie(sid,raw,digest):
+    """Persist exact WRGB bytes; cleanup is denied without a verified backup."""
+    folder=DATA/'movie-archive'; folder.mkdir(exist_ok=True)
+    path=folder/(uid(sid)+'.wrgb'); tmp=path.with_suffix('.tmp')
+    if hashlib.sha256(raw).hexdigest()!=digest: raise ValueError('Movie digest mismatch')
+    tmp.write_bytes(raw); os.replace(tmp,path)
+    if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
+        raise MovieUnavailable('Local movie backup verification failed')
+
+
+def cleanup_snapshot(x,ledger,n):
+    """Require all entries to be ours, all bytes backed up, and no playlist."""
+    listing=x.req('movies')
+    entries=listing.get('movies')
+    if not isinstance(entries,list) or not entries or len(entries)>16:
+        raise MovieUnavailable('Cleanup refused: invalid or empty inventory')
+    if x.req('playlist').get('entries')!=[]:
+        raise MovieUnavailable('Cleanup refused: playlist present or unreadable')
+    seen=set()
+    for row in entries:
+        try:
+            sid=uid(row['unique_id'])
+            digest=ledger['owned'].get(sid)
+            count=row['frames_number']
+            if (sid in seen or not isinstance(digest,str) or len(digest)!=64
+                or row.get('descriptor_type')!='rgbw_raw' or row.get('leds_per_frame')!=n
+                or type(count) is not int or not 1<=count<=750 or row.get('fps')!=FPS):
+                raise ValueError('Unknown movie')
+            path=DATA/'movie-archive'/(sid+'.wrgb')
+            if path.stat().st_size!=count*n*4 or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
+                raise ValueError('Missing or inconsistent backup')
+            seen.add(sid)
+        except (KeyError,ValueError,TypeError,OSError) as exc:
+            raise MovieUnavailable('Cleanup refused: foreign or unbacked movie') from exc
+    return listing,seen
+
+
+def prepare_movie_capacity(x,scene,frames,n,expected,ledger,now,cleanup):
+    """Called before upload. Never retry DELETE after an uncertain result."""
+    if cleanup!='ai_only': return expected
+    # Read-only checks first; do not clean to reuse an already verified movie.
+    x.guarded(expected)
+    scaled,gain=movie_frames(scene,frames,now)
+    digest=hashlib.sha256(b''.join(scaled)).hexdigest()
+    sid=str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/movie/'+uid(scene['id'])+'/'+digest))
+    listing=x.req('movies')
+    if any(row.get('unique_id')==sid for row in listing['movies']): return expected
+    if len(listing['movies'])<16 and int(listing['available_frames'])>=len(scaled): return expected
+    if int(listing.get('max_capacity',0))<len(scaled):
+        raise MovieUnavailable('Cleanup cannot make enough room')
+    if now>=movie_safe_until(now) and gain>.10:
+        raise MovieUnavailable('Cleanup deferred near brightness boundary')
+    before,owned=cleanup_snapshot(x,ledger,n)
+    if expected[0]=='movie' and expected[1] not in owned:
+        raise MovieUnavailable('Cleanup refused: active movie not ours')
+    if expected[0] not in ('movie','color','effect'):
+        raise MovieUnavailable('Cleanup refused: unsupported active mode')
+    x.guarded(expected)
+    x.current_movie()  # verify selection endpoint before leaving the old movie
+    if expected[0]=='movie':
+        # DELETE movies is prohibited in movie/playlist mode. Use color mode
+        # without writing its stored color or global brightness.
+        color=x.req('led/color')
+        detail={k:color[k] for k in sorted(color) if k!='code'}
+        x.guarded(expected)
+        x.req('led/mode','POST',{'mode':'color'})
+        expected=['color',detail,*expected[2:]]
+        x.guarded(expected)
+    # Re-read entire inventory and playlist immediately before deletion.
+    again,ids=cleanup_snapshot(x,ledger,n)
+    if before!=again or owned!=ids:
+        raise RuntimeError('Movie inventory changed during cleanup; paused')
+    x.guarded(expected)
+    LOG.info('MOVIE cleanup: clearing %s locally backed-up AI movies; empty playlist verified',len(owned))
+    x.req('movies','DELETE')
+    x.guarded(expected)
+    after=x.req('movies')
+    if after.get('movies')!=[] or x.req('playlist').get('entries')!=[]:
+        raise RuntimeError('Movie cleanup not confirmed; paused')
+    LOG.info('MOVIE cleanup confirmed; free frames=%s',after.get('available_frames'))
+    return expected
+
+
 def movie_apply(x,scene,frames,n,expected,ledger,now):
-    """Append only. Never delete existing movies or playlists."""
+    """Append only; optional cleanup is guarded separately."""
     if expected[0] not in ('movie','color','effect'):
         raise MovieUnavailable('Movie requires a lit non-RT mode')
     validate(scene)
@@ -646,6 +730,7 @@ def movie_apply(x,scene,frames,n,expected,ledger,now):
             raise MovieUnavailable('Upload frame count mismatch')
         match=find(x.req('movies')['movies'])
         if not matches(match): raise MovieUnavailable('Uploaded movie metadata not confirmed')
+        archive_movie(sid,raw,digest)
         record_movie(ledger,sid,digest)
     x.guarded(expected)
     # Recheck wall clock before selecting a potentially brighter film.
@@ -664,7 +749,7 @@ def movie_apply(x,scene,frames,n,expected,ledger,now):
     return after,gain
 
 
-def stream_movie(x,info,poll,hybrid=False):
+def stream_movie(x,info,poll,hybrid=False,cleanup='off'):
     """Prefer controller playback. Do not reclaim an external override."""
     n=int(info['number_of_led'])
     if info.get('led_profile')!='RGBW' or not 1<=n<=1200: raise RuntimeError('Unsupported RGBW controller')
@@ -676,7 +761,7 @@ def stream_movie(x,info,poll,hybrid=False):
     layout=x.req('led/layout/full'); mapped_points(layout,n)
     ledger=movie_ledger(x.host)
     active=None; last_attempt=None; next_poll=0
-    LOG.info('Experimental MOVIE: %s; no deletes or global brightness writes','hybrid_auto' if hybrid else 'movie_auto')
+    LOG.info('Experimental MOVIE: %s; cleanup=%s; no global brightness writes','hybrid_auto' if hybrid else 'movie_auto',cleanup)
     while not STOP.is_set():
         recover_rt(x,expected)
         now=datetime.now(timezone.utc)
@@ -691,14 +776,16 @@ def stream_movie(x,info,poll,hybrid=False):
             if candidate:
                 scene,frames=candidate; last_attempt=scene['id']
                 now=datetime.now(timezone.utc)
-                try: expected,gain=movie_apply(x,scene,frames,n,expected,ledger,now)
+                try:
+                    expected=prepare_movie_capacity(x,scene,frames,n,expected,ledger,now,cleanup)
+                    expected,gain=movie_apply(x,scene,frames,n,expected,ledger,datetime.now(timezone.utc))
                 except (URLError,OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
                     LOG.warning('MOVIE unavailable: %s: %s',type(exc).__name__,str(exc) if isinstance(exc,MovieUnavailable) else 'operation failed')
                     # Never retry mutating operations after uncertain results. A changed
                     # fingerprint (including OFF) raises here instead of forcing RT.
                     recover_rt(x,expected)
                     if hybrid:
-                        LOG.info('MOVIE -> RT fallback for this session; no movie deletion')
+                        LOG.info('MOVIE -> RT fallback for this session; no further cleanup')
                         cache_scene(scene)
                         return stream_rt(x,info,poll,initial=candidate,expected_start=expected)
                     LOG.warning('movie_auto keeps previous controller state; next new scene may be attempted')
@@ -713,7 +800,9 @@ def stream_movie(x,info,poll,hybrid=False):
 def run():
     cfg=json.loads((DATA/'options.json').read_text()); host=checked_ip(cfg['twinkly_ip']); mode=cfg['mode']; poll=int(cfg['poll_seconds'])
     if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto') or not 60<=poll<=600: raise ValueError('Invalid options')
-    x=Xled(host); LOG.info('Twinkly AI Director 1.2.0 | mode=%s',mode)
+    cleanup=cfg.get('movie_cleanup','off')
+    if cleanup not in ('off','ai_only'): raise ValueError('Invalid movie_cleanup option')
+    x=Xled(host); LOG.info('Twinkly AI Director 1.2.1 | mode=%s',mode)
     info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
     if mode=='diagnostic':
         LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')
@@ -723,7 +812,7 @@ def run():
         probe(x)
         return
     if mode in ('movie_auto','hybrid_auto'):
-        stream_movie(x,info,poll,hybrid=mode=='hybrid_auto')
+        stream_movie(x,info,poll,hybrid=mode=='hybrid_auto',cleanup=cleanup)
         return
     if mode in ('rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif'):
         stream_rt(x,info,poll,test=mode!='rt_auto',diagnostic=mode if mode in ('rt_channels','rt_index','rt_spatial','rt_gif') else None)
