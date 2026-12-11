@@ -1,4 +1,4 @@
-# Twinkly AI Director — 1.2.2
+# Twinkly AI Director — 1.2.3
 
 Local, spatial animation playback for Twinkly RGBW lights in Home Assistant. The app uses the existing photographic map, renders frames locally and streams them over XLED RT. It can play the shared, externally generated AI scene feed or a built-in animation. No OpenAI API key or inbound internet access is required.
 
@@ -31,7 +31,7 @@ For updates, refresh the app store and use Update when a new version appears. Ba
 
 ### Option B — Samba / manual installation
 
-Download [Twinkly AI Director 1.2.2 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.2.2_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
+Download [Twinkly AI Director 1.2.3 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.2.3_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
 
 ## Compatibility and features
 
@@ -82,3 +82,8 @@ Set `movie_cleanup: ai_only` with `mode: hybrid_auto` or `movie_auto` to enable 
 ## 1.2.2: MOVIE compatibility diagnostic
 
 Stop the add-on, select a normal movie in the official Twinkly app, close the app and disable competing controllers. Set `mode: movie_test`, `movie_cleanup: 'off'` and restart. The one-shot test uses identical 40 mapped WRGB frames at 8% brightness with 10, 15, 20 and 25 FPS (4.0, 2.67, 2.0 and 1.6 seconds per loop). It logs firmware, existing movie format metadata, free frames, payload sizes and `MOVIE TEST SUMMARY`. A successful upload is selected for five seconds before the next test. Only a clear HTTP 400 at creation with unchanged movie inventory and lighting fingerprint permits trying another FPS. Other ambiguous failures, manual overrides or OFF stop further writes. The test never deletes movies or changes global brightness, and skips attempts with insufficient capacity. At most four new test movies (160 frames) are allocated; verified identical test uploads may be reused. After the test, the last confirmed movie remains selected; if none succeeds the original is unchanged, provided no ambiguous write occurred. Switch back to `rt_auto` or `hybrid_auto` and restart to resume automation. Physical playback and firmware-specific compatibility remain unverified.
+
+
+## 1.2.3: MOVIE upload from COLOR mode
+
+To test the controller that rejected all four FPS values in 1.2.2, stop the add-on, select an ordinary stored movie in the official app, close the app and disable competing controllers. Set `mode: movie_test_color`, `movie_cleanup: 'off'` and restart. This one-shot test checks the inventory and available capacity before briefly selecting the controller's existing COLOR setting (without writing global brightness or color). It attempts one RGBW movie with 75 mapped frames at 15 FPS, 5 seconds at 8% baked brightness. It selects and verifies the new movie if accepted. A clean HTTP 400 restores the previous movie only if its selection, the full inventory and the COLOR fingerprint are unchanged. Any ambiguous write or override stops further writes; the device may remain in COLOR. No deletion or automatic cleanup occurs in either diagnostic mode. Look for `MOVIE COLOR TEST SUMMARY`. Switch back to `rt_auto` and restart after testing. The original `movie_test` four-FPS sweep is unchanged. The procedural scene schema now also accepts optional validated `projection`, `flip_y` and `white_channel` hints, ignored by the native renderer; all unrelated extra fields remain rejected. Hardware support is not established yet.
