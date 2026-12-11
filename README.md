@@ -1,4 +1,4 @@
-# Twinkly AI Director — 1.1.5
+# Twinkly AI Director — 1.2.0
 
 Local, spatial animation playback for Twinkly RGBW lights in Home Assistant. The app uses the existing photographic map, renders frames locally and streams them over XLED RT. It can play the shared, externally generated AI scene feed or a built-in animation. No OpenAI API key or inbound internet access is required.
 
@@ -22,7 +22,7 @@ Example options (replace the example IP):
 
 ```yaml
 twinkly_ip: "192.168.1.100"
-mode: rt_auto
+mode: hybrid_auto
 poll_seconds: 120
 ```
 
@@ -30,7 +30,7 @@ For updates, refresh the app store and use Update when a new version appears. Ba
 
 ### Option B — Samba / manual installation
 
-Download [Twinkly AI Director 1.1.5 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.1.5_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
+Download [Twinkly AI Director 1.2.0 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.2.0_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
 
 ## Compatibility and features
 
@@ -50,7 +50,7 @@ The strict JSON schema supports media (base64 GIF/PNG/WebP; max 192 KiB decoded,
 
 ## Tests and limitations
 
-Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. The 1.1.5 source adds media timing and brightness regression tests; run the suite locally. Supervisor store installation/build and physical 1.1.5 playback have not yet been verified. The 1.1.5 Samba ZIP contains the current add-on source and regression tests. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
+Run from the app directory: `python -m unittest -v test_director` with Python and Pillow 12.3.0. The 1.2.0 source adds experimental MOVIE/hybrid and mocked safety regression tests; run the suite locally. Supervisor store installation/build and physical 1.2.0 playback have not yet been verified. The 1.2.0 Samba ZIP contains the current add-on source and regression tests. XLED is unofficial; firmware may differ. Authentication may conflict with another controller client. UDP does not acknowledge pixels.
 
 ## Instalacja po polsku
 
@@ -61,3 +61,13 @@ Run from the app directory: `python -m unittest -v test_director` with Python an
 The historical 0.1.0 integration remains under custom_components/twinkly_ai. It uses movie uploads rather than the current continuous RT app. It is not updated to 1.1.3 and should not control the same lights concurrently. See [legacy installation notes](docs/legacy-hacs.md).
 
 Protocol reference: https://xled-docs.readthedocs.io/en/latest/rest_api.html
+
+
+## Experimental MOVIE and hybrid modes (1.2.0)
+
+- `movie_auto`: append a new spatially mapped RGBW movie using the validated feed (including GIFs), preserve every existing movie/playlist and verify the selected UUID by API. No continuous UDP when MOVIE succeeds.
+- `hybrid_auto`: prefer MOVIE. If memory, endpoint, upload or initial feed is unavailable, fall back to continuous RT **for the remainder of this add-on session**, only if a fresh read confirms the controller state is unchanged. An uncertain mode change pauses instead of overriding the user. Restart the add-on to try MOVIE again.
+- Movies are rendered at 25 FPS, WRGB, with the current scene brightness baked into the frames. A running add-on switches to capped RT before a lower daypart brightness ceiling. If the add-on is stopped or loses control while MOVIE runs, the controller can keep playing the baked brightness; use RT if strict offline night dimming is required.
+- No deletion, overwrite, power-on or global brightness writes. The finite movie storage fills eventually; safe individual removal was not verified. Locally confirmed identical uploads may be reused. A failed upload may reserve an unused slot; no automatic destructive cleanup.
+- Manual OFF, brightness changes or selection of another movie pause the add-on. Read-only retries renew expired authentication. Physical playback and firmware-specific movie upload are not yet verified.
+- First test with lights already on, official app closed, and no competing automation. Use `probe` to read free frames; then select `hybrid_auto` and restart. Expect `MOVIE confirmed` or `MOVIE -> RT fallback` in the logs. Existing `rt_auto` remains available.
