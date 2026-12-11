@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.6 — Automatic MOVIE
+
+- Use successful OFF, short AI name, UUID v4 and 15 FPS upload path in movie_auto and hybrid_auto.
+- Resample source frames, retain full scene names in logs/cache, reuse verified scene digests, honor device slot limits and protect existing movies/playlists.
+- Guarded RT startup handoff; automatic scheduled brightness transitions with early downward caps; safe RT fallback for the session, ambiguous writes stop.
+- Remove unused XLED dependency and third OFF diagnostic variant. Hardware validation of full automatic operation pending.
+
 ## 1.2.5 — OFF and XLED library diagnostic
 
 - New explicit `movie_test_off`: starts only from a lit stored movie, preserves full inventory and playlist; temporarily turns off the LEDs. Attempts the same 75-frame/15-FPS movie from OFF, then a short name, then the short name via XLED 0.7.0 low-level methods. Only a verified unchanged HTTP 400 permits the next attempt.
