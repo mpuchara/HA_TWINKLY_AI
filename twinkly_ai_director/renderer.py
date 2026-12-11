@@ -13,8 +13,16 @@ def validate(s, check_expiry=True):
         raise ValueError('Invalid scene fields')
     media = s.get('pattern') == 'media'
     required = {'id','name','pattern','brightness','expires_at'} | ({'media_b64','projection','flip_y','white_channel'} if media else {'palette','cycles'})
-    if set(s) != required:
+    # Some publishers include raster projection hints on native scenes.
+    # They do not alter procedural geometry or explicit RGBW palette values.
+    optional = set() if media else {'projection','flip_y','white_channel'}
+    if not required <= set(s) or set(s) - required - optional:
         raise ValueError('Invalid scene fields')
+    if not media:
+        if 'projection' in s and s['projection'] not in ('xy','cylinder'):
+            raise ValueError('Invalid optional projection')
+        if any(k in s and type(s[k]) is not bool for k in ('flip_y','white_channel')):
+            raise ValueError('Invalid optional projection flags')
     if not isinstance(s['id'], str):
         raise ValueError('Invalid scene ID')
     uuid.UUID(s['id'])
