@@ -460,4 +460,65 @@ class ColorMovieDiagnosticTests(unittest.TestCase):
         invalid={**hinted}; del invalid['palette']
         with self.assertRaises(ValueError): d.validate(invalid)
 
+
+class UUIDMovieDiagnosticTests(unittest.TestCase):
+    class Controller(ColorMovieDiagnosticTests.Controller):
+        def __init__(self,accept=None,ambiguous=False,free=771):
+            super().__init__(free=free)
+            self.accept=accept; self.ambiguous=ambiguous
+        def req(self,path,method='GET',data=None,headers=None):
+            if path=='movies/new' and method=='POST':
+                wire=data['unique_id']
+                assert d.uuid.UUID(wire).version==4
+                case='upper' if wire==wire.upper() else 'lower'
+                self.reject=case!=self.accept
+            result=super().req(path,method,data,headers)
+            if path=='movies/current' and method=='POST':
+                self.selected=d.uid(self.selected)
+            return result
+    def perform(self,x):
+        source=[bytes([0,5+i%13,0,0,0,0,20,0]) for i in range(150)]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)), patch.object(d,'mapped_points'), patch.object(d,'checked_frames',return_value=source):
+            d.movie_test_color(x,{'number_of_led':2,'led_profile':'RGBW','fw_family':'AB'},uuid_test=True)
+            return d.movie_ledger(x.host)
+    def test_lower_success_stops(self):
+        x=self.Controller(accept='lower')
+        ledger=self.perform(x)
+        creates=[w[2] for w in x.writes if w[0]=='movies/new']
+        self.assertEqual(len(creates),1)
+        self.assertEqual(creates[0]['unique_id'],creates[0]['unique_id'].lower())
+        self.assertIn(x.selected,ledger['owned'])
+        self.assertEqual(x.mode,'movie')
+    def test_upper_after_clean_lower_rejection(self):
+        x=self.Controller(accept='upper')
+        ledger=self.perform(x)
+        creates=[w[2] for w in x.writes if w[0]=='movies/new']
+        self.assertEqual(len(creates),2)
+        self.assertEqual(creates[1]['unique_id'],creates[1]['unique_id'].upper())
+        self.assertNotEqual(d.uid(creates[0]['unique_id']),d.uid(creates[1]['unique_id']))
+        self.assertEqual({k:v for k,v in creates[0].items() if k!='unique_id'},{k:v for k,v in creates[1].items() if k!='unique_id'})
+        self.assertEqual(sum(w[0]=='movies/full' for w in x.writes),1)
+        self.assertIn(x.selected,ledger['owned'])
+    def test_both_rejected_restores_original(self):
+        x=self.Controller()
+        self.perform(x)
+        self.assertEqual([w[0] for w in x.writes],['led/mode','movies/new','movies/new','led/mode'])
+        self.assertEqual(x.selected,x.original)
+        self.assertEqual(x.mode,'movie')
+    def test_ambiguous_first_attempt_stops(self):
+        x=self.Controller(ambiguous=True)
+        with self.assertRaisesRegex(RuntimeError,'inventory changed'): self.perform(x)
+        self.assertEqual([w[0] for w in x.writes],['led/mode','movies/new'])
+    def test_capacity_no_writes(self):
+        x=self.Controller(free=74)
+        self.perform(x)
+        self.assertEqual(x.writes,[])
+    def test_non_v4_override_rejected(self):
+        x=MovieTests.MovieController()
+        scene=d.rt_scene()
+        frames=[bytes([0,20,0,0,0,0,20,0]),bytes([20,0,0,0,0,0,0,20])]
+        with self.assertRaises(ValueError):
+            d.movie_apply(x,scene,frames,2,x.state[:],{'owned':{}},datetime.now(timezone.utc),diagnostic=True,wire_uuid=str(d.uuid.uuid5(d.uuid.NAMESPACE_URL,'test')))
+        self.assertEqual(x.writes,[])
+
 if __name__=='__main__': unittest.main()
