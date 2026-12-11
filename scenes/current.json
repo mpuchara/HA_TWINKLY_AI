@@ -1,17 +1,23 @@
 {
-  "id": "4a19f32e-8b76-4c50-a1d9-ef703b286c45",
-  "name": "Golden Winter Snow",
-  "pattern": "snow",
+  "id": "c8d41e62-19fa-4b73-8e25-6a9c31f704bd",
+  "name": "Brilliant Candy Waves",
+  "pattern": "wave",
   "palette": [
     [
-      210,
-      95,
+      0,
+      0,
+      0,
+      255
+    ],
+    [
+      255,
+      0,
       0,
       0
     ],
     [
+      0,
       255,
-      160,
       0,
       0
     ],
@@ -23,14 +29,8 @@
     ],
     [
       0,
-      160,
+      180,
       255,
-      0
-    ],
-    [
-      220,
-      0,
-      100,
       0
     ]
   ],
@@ -39,5 +39,5 @@
   "projection": "xy",
   "flip_y": true,
   "white_channel": true,
-  "expires_at": "2026-12-11T20:57:27Z"
+  "expires_at": "2026-12-11T21:15:00Z"
 }
