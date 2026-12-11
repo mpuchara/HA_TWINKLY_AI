@@ -115,4 +115,84 @@ class Tests(unittest.TestCase):
         with patch.object(d,'STOP',c),patch.object(d.time,'monotonic',c.monotonic),patch.object(d.socket,'socket',return_value=sock),patch.object(d,'local_recovery_scene',return_value=self.scene),patch.object(d,'cached_candidate',return_value=None),patch.object(d,'ThreadPoolExecutor',Pool): d.stream_rt(x,INFO,120)
         self.assertGreaterEqual(sock.sent,(135*d.FPS-1)*3); self.assertGreater(len(sock.frames),32)
 
+
+class MovieTests(unittest.TestCase):
+    def setUp(self):
+        self.scene=d.rt_scene()
+        self.scene['brightness']=1.0
+        self.frames=[bytes([0,255,0,0,0,0,255,0]),bytes([255,0,0,0,0,0,0,255])]
+        self.now=datetime(2026,12,11,12,tzinfo=timezone.utc)
+        self.expected=['movie','previous','enabled',36]
+        self.ledger={'host':'192.168.1.2','owned':{}}
+
+    class MovieController:
+        movie_path='movies/current'
+        def __init__(self,free=200):
+            self.state=['movie','previous','enabled',36]
+            self.free=free
+            self.entries=[]
+            self.writes=[]
+        def current_movie(self): return self.state[1]
+        def fingerprint(self): return self.state[:]
+        def guarded(self,expected):
+            if self.state!=expected or self.state[0]=='off': raise RuntimeError('Manual override')
+        def req(self,path,method='GET',data=None,headers=None):
+            if method=='GET' and path=='movies':
+                return {'movies':self.entries[:],'available_frames':self.free}
+            self.writes.append((path,method,data))
+            if path=='movies/new':
+                self.pending=dict(data,id=1)
+            elif path=='movies/full':
+                self.entries.append(self.pending)
+                return {'frames_number':len(data)//8}
+            elif path=='movies/current':
+                self.state=['movie',self.entries[0]['unique_id'],'enabled',36]
+            else: raise AssertionError(path)
+            return {}
+
+    def test_append_movie_and_reuse(self):
+        x=self.MovieController()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,'DATA',Path(tmp)), patch.object(d,'movie_gain',return_value=1.0):
+            baseline,gain=d.movie_apply(x,self.scene,self.frames,2,self.expected,self.ledger,self.now)
+            self.assertEqual(gain,1)
+            self.assertEqual(x.writes[1][2],b''.join(self.frames))
+            self.assertEqual(x.entries[0]['frames_number'],2)
+            self.assertEqual(x.entries[0]['fps'],25)
+            self.assertEqual(x.entries[0]['descriptor_type'],'rgbw_raw')
+            d.movie_apply(x,self.scene,self.frames,2,baseline,self.ledger,self.now)
+            self.assertEqual([w[0] for w in x.writes],['movies/new','movies/full','movies/current','movies/current'])
+
+    def test_capacity_no_writes(self):
+        x=self.MovieController(free=1)
+        with self.assertRaises(d.MovieUnavailable):
+            d.movie_apply(x,self.scene,self.frames,2,self.expected,self.ledger,self.now)
+        self.assertEqual(x.writes,[])
+
+    def test_manual_off_no_writes(self):
+        x=self.MovieController()
+        x.state=['off']
+        with self.assertRaises(RuntimeError):
+            d.movie_apply(x,self.scene,self.frames,2,self.expected,self.ledger,self.now)
+        self.assertEqual(x.writes,[])
+
+    def test_night_baked_brightness(self):
+        scaled,gain=d.movie_frames(self.scene,self.frames,datetime(2026,12,11,23,tzinfo=timezone.utc))
+        self.assertEqual(gain,.10)
+        self.assertEqual(max(max(f) for f in scaled),26)
+
+    def test_boundary_no_writes(self):
+        x=self.MovieController()
+        with self.assertRaises(d.MovieUnavailable):
+            d.movie_apply(x,self.scene,self.frames,2,self.expected,self.ledger,datetime(2026,12,11,20,59,30,tzinfo=timezone.utc))
+        self.assertEqual(x.writes,[])
+
+    def test_unowned_existing_movie_rejected(self):
+        x=self.MovieController()
+        raw=b''.join(self.frames)
+        sid=str(d.uuid.uuid5(d.uuid.NAMESPACE_URL,'twinkly-ai-director/movie/'+self.scene['id']+'/'+d.hashlib.sha256(raw).hexdigest()))
+        x.entries=[{'unique_id':sid,'id':2,'descriptor_type':'rgbw_raw','leds_per_frame':2,'frames_number':2,'fps':25}]
+        with self.assertRaises(d.MovieUnavailable):
+            d.movie_apply(x,self.scene,self.frames,2,self.expected,self.ledger,self.now)
+        self.assertEqual(x.writes,[])
+
 if __name__=='__main__': unittest.main()
