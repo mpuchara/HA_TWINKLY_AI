@@ -42,7 +42,7 @@ OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
     headers=dict(headers or {})
     headers.setdefault('Accept','application/json')
-    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.2')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.3')
     if isinstance(payload,dict):
         payload=json.dumps(payload,separators=(',',':')).encode()
         headers['Content-Type']='application/json'
@@ -226,7 +226,7 @@ def test_scene():
     return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 def fetch_scene():
-    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.2'},limit=270336)
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.3'},limit=270336)
     if s=={}: return None
     try: return validate(s)
     except (TypeError,ValueError,AttributeError) as exc:
@@ -715,7 +715,9 @@ def movie_apply(x,scene,frames,n,expected,ledger,now,fps=FPS,diagnostic=False):
     digest=hashlib.sha256(raw).hexdigest()
     sid=str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/movie/'+uid(scene['id'])+'/'+digest))
     x.guarded(expected)
-    x.current_movie()
+    # COLOR diagnostic already proved the endpoint while MOVIE was active.
+    if not (diagnostic and expected[0]=='color' and getattr(x,'movie_path',None)):
+        x.current_movie()
     listing=x.req('movies'); entries=listing['movies']
     def find(rows):
         for row in rows:
@@ -828,6 +830,84 @@ def movie_test(x,info):
     LOG.info('MOVIE TEST complete; last confirmed test film (if any) remains selected; no further writes. Change mode to resume automation.')
 
 
+
+def movie_test_color(x,info):
+    """One 75-frame/15-FPS append-only test, using COLOR before upload."""
+    n=int(info['number_of_led'])
+    if info.get('led_profile')!='RGBW' or not 1<=n<=1200:
+        raise RuntimeError('Movie color test requires RGBW')
+    x.ensure()
+    original=x.fingerprint()
+    if original[0]!='movie':
+        raise RuntimeError('Movie color test requires an already lit tree in MOVIE; select an app movie first')
+    version=x.req('fw/version').get('version','unknown')
+    layout=x.req('led/layout/full')
+    mapped_points(layout,n)
+    x.current_movie()
+    listing=x.req('movies')
+    formats=[{k:row.get(k) for k in ('descriptor_type','leds_per_frame','frames_number','fps')} for row in listing['movies']]
+    LOG.info('MOVIE COLOR TEST firmware=%s family=%s LEDs=%s free_frames=%s max_capacity=%s existing_formats=%s',version,info.get('fw_family'),n,listing.get('available_frames'),listing.get('max_capacity'),formats)
+    base=rt_scene()
+    base['brightness']=.08
+    source=checked_frames(base,layout,n)
+    count=75; fps=15
+    frames=[source[i*len(source)//count] for i in range(count)]
+    if not spatially_varied(frames) or len(set(frames))<2:
+        raise RuntimeError('Movie color test frames not spatially or temporally varied')
+    scene={**base,'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/movie-color-test-v1/75-15')),
+           'name':'AI Color Test 15','expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
+    ledger=movie_ledger(x.host)
+    raw=b''.join(frames)
+    digest=hashlib.sha256(raw).hexdigest()
+    sid=str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/movie/'+uid(scene['id'])+'/'+digest))
+    existing=[row for row in listing['movies'] if uid(row['unique_id'])==sid]
+    if existing:
+        row=existing[0]
+        if (len(existing)!=1 or ledger['owned'].get(sid)!=digest or row.get('descriptor_type')!='rgbw_raw'
+            or row.get('leds_per_frame')!=n or row.get('frames_number')!=count or row.get('fps')!=fps):
+            LOG.warning('MOVIE COLOR TEST SUMMARY: SKIPPED unverified existing test film; no writes')
+            return
+    elif len(listing['movies'])>=16 or int(listing['available_frames'])<count:
+        LOG.warning('MOVIE COLOR TEST SUMMARY: SKIPPED capacity; no writes')
+        return
+    # Prepare the exact COLOR fingerprint without writing the stored color.
+    color=x.req('led/color')
+    detail={k:color[k] for k in sorted(color) if k!='code'}
+    if not all(type(detail.get(k)) is int and 0<=detail[k]<=255 for k in ('red','green','blue')):
+        raise RuntimeError('Cannot verify stored COLOR; no mode change')
+    x.guarded(original)
+    if x.req('movies')!=listing:
+        raise RuntimeError('Movie inventory changed before test; paused')
+    x.guarded(original)
+    expected=['color',detail,*original[2:]]
+    LOG.info('MOVIE COLOR TEST START: switching MOVIE -> COLOR; frames=%s fps=%s bytes=%s',count,fps,len(raw))
+    x.req('led/mode','POST',{'mode':'color'})
+    x.guarded(expected)
+    try:
+        # Keep the original inventory unchanged until the first creation attempt.
+        if x.req('movies')!=listing:
+            raise RuntimeError('Movie inventory changed after mode change; paused')
+        confirmed,_=movie_apply(x,scene,frames,n,expected,ledger,datetime.now(timezone.utc),fps=fps,diagnostic=True)
+    except MovieTestRejected:
+        LOG.warning('MOVIE COLOR TEST SUMMARY: REJECTED HTTP 400 at creation; no upload; inventory unchanged')
+        # Restore only if the previous selection remains verifiable, all movies
+        # are unchanged and COLOR still matches the state we established.
+        x.guarded(expected)
+        if x.req('movies')!=listing or x.current_movie()!=original[1]:
+            raise RuntimeError('Original movie selection changed or unreadable; no restoration')
+        x.guarded(expected)
+        x.req('led/mode','POST',{'mode':'movie'})
+        x.guarded(original)
+        LOG.info('MOVIE COLOR TEST: original movie restored and verified')
+        return
+    except Exception as exc:
+        LOG.error('MOVIE COLOR TEST SUMMARY: STOPPED %s; no further writes',type(exc).__name__)
+        raise
+    LOG.info('MOVIE COLOR TEST SUMMARY: CONFIRMED 75 frames at 15 FPS via API; check physical LEDs')
+    x.guarded(confirmed)
+    LOG.info('MOVIE COLOR TEST complete; test movie stays selected. Change mode to resume automation.')
+
+
 def stream_movie(x,info,poll,hybrid=False,cleanup='off'):
     """Prefer controller playback. Do not reclaim an external override."""
     n=int(info['number_of_led'])
@@ -878,10 +958,10 @@ def stream_movie(x,info,poll,hybrid=False,cleanup='off'):
 
 def run():
     cfg=json.loads((DATA/'options.json').read_text()); host=checked_ip(cfg['twinkly_ip']); mode=cfg['mode']; poll=int(cfg['poll_seconds'])
-    if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto','movie_test') or not 60<=poll<=600: raise ValueError('Invalid options')
+    if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto','movie_test','movie_test_color') or not 60<=poll<=600: raise ValueError('Invalid options')
     cleanup=cfg.get('movie_cleanup','off')
     if cleanup not in ('off','ai_only'): raise ValueError('Invalid movie_cleanup option')
-    x=Xled(host); LOG.info('Twinkly AI Director 1.2.2 | mode=%s',mode)
+    x=Xled(host); LOG.info('Twinkly AI Director 1.2.3 | mode=%s',mode)
     info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
     if mode=='diagnostic':
         LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')
@@ -889,6 +969,9 @@ def run():
     if info.get('led_profile')!='RGBW': raise RuntimeError('Expected RGBW device')
     if mode=='probe':
         probe(x)
+        return
+    if mode=='movie_test_color':
+        movie_test_color(x,info)
         return
     if mode=='movie_test':
         movie_test(x,info)
