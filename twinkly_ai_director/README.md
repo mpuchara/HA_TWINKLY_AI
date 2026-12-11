@@ -1,4 +1,4 @@
-# Twinkly AI Director 1.2.4 – Continuous Animation
+# Twinkly AI Director 1.2.5 – Continuous Animation
 
 Lokalny dodatek Home Assistant Supervisor, instalowany przez Sambę. Nie jest to integracja HACS.
 
@@ -8,7 +8,7 @@ Lokalny dodatek Home Assistant Supervisor, instalowany przez Sambę. Nie jest to
 2. Rozpakuj ZIP do udziału `addons`, zastępując pliki w istniejącym katalogu `twinkly_ai_director` (nie twórz podwójnego zagnieżdżenia).
 3. W HA odśwież sklep dodatków i użyj opcji aktualizacji lub przebudowy lokalnego dodatku. Sprawdź, czy wersja to 1.2.1.
 4. Pozostaw dotychczasowy `twinkly_ip`. W konfiguracji ustaw `mode: rt_auto`, `poll_seconds: 120`. Włącz choinkę normalnie, zamknij aplikację Twinkly i uruchom dodatek. Nie uruchamiaj drugiego klienta RT równocześnie.
-5. W logach powinny pojawić się `Twinkly AI Director 1.2.4`, `RT start` oraz później `RT active`. Po przyjęciu nowej sceny pojawi się `RT scene changed`.
+5. W logach powinny pojawić się `Twinkly AI Director 1.2.5`, `RT start` oraz później `RT active`. Po przyjęciu nowej sceny pojawi się `RT scene changed`.
 
 ## Tryby
 
@@ -62,3 +62,8 @@ To test the controller that rejected all four FPS values in 1.2.2, stop the add-
 ## 1.2.4: UUID v4 movie compatibility test
 
 Use `mode: movie_test_uuid` and `movie_cleanup: 'off'` after stopping the add-on, selecting a normal movie in the official app, and closing the app/other controllers. With the same COLOR transition, 75 mapped frames, 15 FPS and 8% baked brightness as 1.2.3, the test sends a fresh lowercase UUID v4, like XLED Plus. Only a clear HTTP 400 with unchanged inventory and original selection permits a second attempt using a fresh uppercase UUID v4. The first successful upload ends the test (at most one new movie). All test requests log metadata JSON and bounded response information without authentication tokens. No deletes or global brightness writes; both clean rejections restore the original movie when all state checks pass. Ambiguous writes stop further writes and may leave COLOR selected. Look for `MOVIE UUID TEST SUMMARY`. Automatic modes still use their previous deterministic IDs pending hardware verification. Return to `rt_auto` and restart to resume hourly scenes. References: https://github.com/Anders-Holst/xled_plus/blob/master/xled_plus/highcontrol.py and https://xled-docs.readthedocs.io/en/latest/rest_api.html#create-new-movie-entry.
+
+
+## 1.2.5: OFF-mode and XLED library compatibility test
+
+Stop the add-on, start an existing MOVIE in the official app, then close the app and disable other controllers/automations. Set `mode: movie_test_off` and `movie_cleanup: 'off'` and restart. The diagnostic deliberately switches an already lit tree to OFF, then attempts the same 75 mapped RGBW frames at 15 FPS using (1) the previous name and native HTTP, (2) a short name AI and native HTTP, (3) AI via the real XLED 0.7.0 low-level set_movies_new/set_movies_full methods. The library uses the existing verified auth token and a bounded requests transport, not its automatic auth/session or high-level cleanup logic. Only an explicit HTTP 400 with unchanged movie inventory, playlist, brightness and original selection permits another attempt. The first accepted movie is verified and selected; at most one film is added. No deletion, overwrite or global brightness writes. If all attempts cleanly fail, the original movie is restored; ambiguous errors may leave the tree OFF. An external OFF command issued while the test is intentionally OFF cannot be distinguished from the test state, so do not run other controllers during testing. The test respects initial OFF and skips when capacity/slot checks fail. Log marker: `MOVIE OFF TEST SUMMARY`. For normal use switch back to `rt_auto` and restart. Hardware support is not confirmed. The reported max_movies is used if available, otherwise a conservative limit of 15 is applied; it does not experimentally fill the controller. References: https://xled.readthedocs.io/en/latest/_modules/xled/control.html and https://github.com/Anders-Holst/xled_plus/blob/master/xled_plus/highcontrol.py.
