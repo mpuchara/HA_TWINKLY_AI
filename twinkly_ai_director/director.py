@@ -1,6 +1,7 @@
 """Standalone Supervisor add-on. No HA admin token, ports, or remote code execution."""
 import base64
 import ipaddress
+import hashlib
 import json
 import logging
 import os
@@ -41,7 +42,7 @@ OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
     headers=dict(headers or {})
     headers.setdefault('Accept','application/json')
-    headers.setdefault('User-Agent','Twinkly-AI-Director/1.1.5')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.0')
     if isinstance(payload,dict):
         payload=json.dumps(payload,separators=(',',':')).encode()
         headers['Content-Type']='application/json'
@@ -225,7 +226,7 @@ def test_scene():
     return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 def fetch_scene():
-    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.1.5'},limit=270336)
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.0'},limit=270336)
     if s=={}: return None
     try: return validate(s)
     except (TypeError,ValueError,AttributeError) as exc:
@@ -450,7 +451,7 @@ def recover_rt(x,expected):
             LOG.warning('RT connection interrupted; retrying read only')
 
 
-def stream_rt(x, info, poll, test=False, diagnostic=None):
+def stream_rt(x, info, poll, test=False, diagnostic=None, initial=None, expected_start=None):
     """Explicit RT opt-in; local looping, bounded grace period, soft transitions."""
     n=int(info['number_of_led'])
     if info.get('led_profile')!='RGBW' or not 1<=n<=1200:
@@ -460,6 +461,8 @@ def stream_rt(x, info, poll, test=False, diagnostic=None):
     if tuple(int(a) for a in version.split('.')[:3])<(2,4,14):
         raise RuntimeError('RT v3 requires firmware 2.4.14 or newer')
     before=x.fingerprint()
+    if expected_start is not None and before!=expected_start:
+        raise RuntimeError('Controller changed before RT handoff; paused')
     LOG.info('RT startup controller mode=%s brightness=%s',before[0],before[2:])
     if before[0] not in ('movie','color','effect','rt'):
         raise RuntimeError('RT requires an already lit tree; off or unsupported mode left unchanged')
@@ -483,7 +486,7 @@ def stream_rt(x, info, poll, test=False, diagnostic=None):
     else:
         # Start immediately from last good cache or tested local animation.
         # Feed polling begins on the background worker after entering RT.
-        prepared=cached_candidate(layout,n)
+        prepared=initial if initial is not None and playback_allowed(initial[0],datetime.now(timezone.utc)) else cached_candidate(layout,n)
         if prepared:
             scene,frames=prepared
             LOG.info('Starting from last accepted cached scene')
@@ -561,10 +564,155 @@ def stream_rt(x, info, poll, test=False, diagnostic=None):
     LOG.info('RT stopped; no forced restoration. Device may revert to previous movie.')
 
 
+
+class MovieUnavailable(RuntimeError):
+    """Movie unavailable; only an unchanged controller permits RT fallback."""
+
+
+def movie_gain(scene, now):
+    return min(scene['brightness'],brightness_cap(now))
+
+
+def movie_safe_until(now):
+    local=now.astimezone(ZoneInfo('Europe/Warsaw'))
+    boundary=local.replace(hour=22,minute=0,second=0,microsecond=0)
+    if local.hour==22: boundary=local.replace(hour=23,minute=0,second=0,microsecond=0)
+    elif local.hour>=23: boundary+=timedelta(days=1)
+    return boundary-timedelta(minutes=3)
+
+
+def movie_ledger(host):
+    path=DATA/'movie-owned-v1.json'
+    try:
+        if path.stat().st_size>65536: raise ValueError('Movie ledger too large')
+        data=json.loads(path.read_text())
+        if data.get('host')==host and isinstance(data.get('owned'),dict): return data
+    except FileNotFoundError:
+        pass
+    except (OSError,ValueError,TypeError):
+        LOG.warning('Movie ledger unreadable; existing movies will not be reused')
+    return {'host':host,'owned':{}}
+
+
+def record_movie(ledger,sid,digest):
+    ledger['owned'][sid]=digest
+    path=DATA/'movie-owned-v1.json'; tmp=path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(ledger,separators=(',',':')))
+    os.replace(tmp,path)
+
+
+def movie_frames(scene,frames,now):
+    gain=movie_gain(scene,now)
+    scaled=[scale_frame(f,gain/scene['brightness']) for f in frames]
+    if not spatially_varied(scaled): raise MovieUnavailable('Movie would be spatially uniform')
+    return scaled,gain
+
+
+def movie_apply(x,scene,frames,n,expected,ledger,now):
+    """Append only. Never delete existing movies or playlists."""
+    if expected[0] not in ('movie','color','effect'):
+        raise MovieUnavailable('Movie requires a lit non-RT mode')
+    validate(scene)
+    if now>=movie_safe_until(now) and movie_gain(scene,now)>.10:
+        raise MovieUnavailable('Close to brightness boundary')
+    scaled,gain=movie_frames(scene,frames,now)
+    if not scaled or any(len(f)!=4*n for f in scaled): raise ValueError('Invalid movie frames')
+    raw=b''.join(scaled)
+    digest=hashlib.sha256(raw).hexdigest()
+    sid=str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/movie/'+uid(scene['id'])+'/'+digest))
+    x.current_movie()
+    listing=x.req('movies'); entries=listing['movies']
+    def find(rows):
+        for row in rows:
+            try:
+                if uid(row['unique_id'])==sid: return row
+            except (KeyError,ValueError,TypeError): continue
+        return None
+    def matches(row):
+        return row is not None and row.get('descriptor_type')=='rgbw_raw' and int(row.get('leds_per_frame',-1))==n and int(row.get('frames_number',-1))==len(scaled) and int(row.get('fps',-1))==FPS
+    match=find(entries)
+    if match is not None:
+        if ledger['owned'].get(sid)!=digest or not matches(match):
+            raise MovieUnavailable('Existing movie not locally verified')
+    else:
+        if len(entries)>=16 or int(listing['available_frames'])<len(scaled):
+            raise MovieUnavailable('Insufficient movie capacity; existing films preserved')
+        x.guarded(expected)
+        x.req('movies/new','POST',{'name':scene['name'],'unique_id':sid,'descriptor_type':'rgbw_raw','leds_per_frame':n,'frames_number':len(scaled),'fps':FPS})
+        x.guarded(expected)
+        result=x.req('movies/full','POST',raw,{'Content-Type':'application/octet-stream'})
+        if 'frames_number' in result and int(result['frames_number'])!=len(scaled):
+            raise MovieUnavailable('Upload frame count mismatch')
+        match=find(x.req('movies')['movies'])
+        if not matches(match): raise MovieUnavailable('Uploaded movie metadata not confirmed')
+        record_movie(ledger,sid,digest)
+    x.guarded(expected)
+    # Recheck wall clock before selecting a potentially brighter film.
+    current=datetime.now(timezone.utc)
+    if movie_gain(scene,current)<gain:
+        raise MovieUnavailable('Brightness ceiling changed during upload')
+    x.req(x.movie_path,'POST',{'id':int(match['id'])})
+    after=x.fingerprint()
+    if after==expected and expected[0]!='movie':
+        x.guarded(expected)
+        x.req('led/mode','POST',{'mode':'movie'})
+        after=x.fingerprint()
+    if after!=['movie',sid,*expected[2:]]:
+        raise RuntimeError('Movie selection or brightness not confirmed; paused')
+    LOG.info('MOVIE confirmed: %s | id=%s | frames=%s | fps=%s | baked brightness=%.2f | physical pixels not acknowledged',scene['name'],sid,len(scaled),FPS,gain)
+    return after,gain
+
+
+def stream_movie(x,info,poll,hybrid=False):
+    """Prefer controller playback. Do not reclaim an external override."""
+    n=int(info['number_of_led'])
+    if info.get('led_profile')!='RGBW' or not 1<=n<=1200: raise RuntimeError('Unsupported RGBW controller')
+    x.ensure(); expected=x.fingerprint()
+    if expected[0]=='rt' and hybrid:
+        LOG.info('Already in RT; preserving active transport')
+        return stream_rt(x,info,poll,expected_start=expected)
+    if expected[0] not in ('movie','color','effect'): raise RuntimeError('Movie requires already lit tree; no power-on')
+    layout=x.req('led/layout/full'); mapped_points(layout,n)
+    ledger=movie_ledger(x.host)
+    active=None; last_attempt=None; next_poll=0
+    LOG.info('Experimental MOVIE: %s; no deletes or global brightness writes','hybrid_auto' if hybrid else 'movie_auto')
+    while not STOP.is_set():
+        recover_rt(x,expected)
+        now=datetime.now(timezone.utc)
+        if active and active[2]>.10 and (movie_gain(active[0],now)<active[2] or now>=active[3]):
+            LOG.info('MOVIE brightness boundary; safe handoff to RT')
+            return stream_rt(x,info,poll,initial=(active[0],active[1]),expected_start=expected)
+        if time.monotonic()>=next_poll:
+            next_poll=time.monotonic()+poll
+            try: candidate=prepare_candidate(last_attempt,layout,n)
+            except Exception as exc:
+                LOG.warning('MOVIE feed rejected: %s',type(exc).__name__); candidate=None
+            if candidate:
+                scene,frames=candidate; last_attempt=scene['id']
+                now=datetime.now(timezone.utc)
+                try: expected,gain=movie_apply(x,scene,frames,n,expected,ledger,now)
+                except (URLError,OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
+                    LOG.warning('MOVIE unavailable: %s: %s',type(exc).__name__,str(exc) if isinstance(exc,MovieUnavailable) else 'operation failed')
+                    # Never retry mutating operations after uncertain results. A changed
+                    # fingerprint (including OFF) raises here instead of forcing RT.
+                    recover_rt(x,expected)
+                    if hybrid:
+                        LOG.info('MOVIE -> RT fallback for this session; no movie deletion')
+                        cache_scene(scene)
+                        return stream_rt(x,info,poll,initial=candidate,expected_start=expected)
+                    LOG.warning('movie_auto keeps previous controller state; next new scene may be attempted')
+                else:
+                    active=(scene,frames,gain,movie_safe_until(now)); cache_scene(scene)
+            elif hybrid and active is None:
+                LOG.info('No initial valid movie scene; using continuous RT cache/fallback')
+                return stream_rt(x,info,poll,expected_start=expected)
+        STOP.wait(min(3,max(.1,next_poll-time.monotonic())))
+
+
 def run():
     cfg=json.loads((DATA/'options.json').read_text()); host=checked_ip(cfg['twinkly_ip']); mode=cfg['mode']; poll=int(cfg['poll_seconds'])
-    if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif') or not 60<=poll<=600: raise ValueError('Invalid options')
-    x=Xled(host); LOG.info('Twinkly AI Director 1.1.5 | mode=%s',mode)
+    if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto') or not 60<=poll<=600: raise ValueError('Invalid options')
+    x=Xled(host); LOG.info('Twinkly AI Director 1.2.0 | mode=%s',mode)
     info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
     if mode=='diagnostic':
         LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')
@@ -572,6 +720,9 @@ def run():
     if info.get('led_profile')!='RGBW': raise RuntimeError('Expected RGBW device')
     if mode=='probe':
         probe(x)
+        return
+    if mode in ('movie_auto','hybrid_auto'):
+        stream_movie(x,info,poll,hybrid=mode=='hybrid_auto')
         return
     if mode in ('rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif'):
         stream_rt(x,info,poll,test=mode!='rt_auto',diagnostic=mode if mode in ('rt_channels','rt_index','rt_spatial','rt_gif') else None)
