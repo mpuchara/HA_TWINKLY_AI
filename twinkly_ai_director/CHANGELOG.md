@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.2 — MOVIE compatibility diagnostic
+
+- New one-shot `movie_test` mode: 10, 15, 20 and 25 FPS, identical 40 mapped WRGB frames at 8% brightness.
+- Log firmware, existing movie format metadata, free frames, payload size, creation/selection result and a summary.
+- Continue after HTTP 400 at creation only if the entire inventory and controller fingerprint are unchanged; stop on ambiguous writes or overrides. Never delete in test mode.
+- Keep last confirmed test movie selected; test does not resume automatic playback. Maximum four new movies (160 frames), subject to free space.
+- Added regression tests; hardware validation pending.
+
 ## 1.2.1 — Opt-in AI-only movie cleanup
 
 - New `movie_cleanup: off|ai_only` option (default off).
