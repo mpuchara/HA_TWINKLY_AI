@@ -42,7 +42,7 @@ OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
     headers=dict(headers or {})
     headers.setdefault('Accept','application/json')
-    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.6')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.7')
     if isinstance(payload,dict):
         payload=json.dumps(payload,separators=(',',':')).encode()
         headers['Content-Type']='application/json'
@@ -227,7 +227,7 @@ def test_scene():
     return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 def fetch_scene():
-    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.6'},limit=270336)
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.7'},limit=270336)
     if s=={}: return None
     try: return validate(s)
     except (TypeError,ValueError,AttributeError) as exc:
@@ -368,7 +368,7 @@ def blend_frame(previous, target, step, count=TRANSITION_FRAMES):
 
 def brightness_cap(now):
     hour=now.astimezone(ZoneInfo('Europe/Warsaw')).hour
-    return 1.0 if 7<=hour<22 else .23 if 22<=hour<23 else .10
+    return 1.0 if 6<=hour<23 else .08
 
 
 def scale_frame(frame, gain):
@@ -576,9 +576,8 @@ def movie_gain(scene, now):
 
 def movie_safe_until(now):
     local=now.astimezone(ZoneInfo('Europe/Warsaw'))
-    boundary=local.replace(hour=22,minute=0,second=0,microsecond=0)
-    if local.hour==22: boundary=local.replace(hour=23,minute=0,second=0,microsecond=0)
-    elif local.hour>=23: boundary+=timedelta(days=1)
+    boundary=local.replace(hour=23,minute=0,second=0,microsecond=0)
+    if local.hour>=23: boundary+=timedelta(days=1)
     return boundary-timedelta(minutes=3)
 
 
@@ -665,7 +664,7 @@ def prepare_movie_capacity(x,scene,frames,n,expected,ledger,now,cleanup):
     if len(listing['movies'])<16 and int(listing['available_frames'])>=len(scaled): return expected
     if int(listing.get('max_capacity',0))<len(scaled):
         raise MovieUnavailable('Cleanup cannot make enough room')
-    if now>=movie_safe_until(now) and gain>.10:
+    if now>=movie_safe_until(now) and gain>.08:
         raise MovieUnavailable('Cleanup deferred near brightness boundary')
     before,owned=cleanup_snapshot(x,ledger,n)
     if expected[0]=='movie' and expected[1] not in owned:
@@ -713,7 +712,7 @@ def movie_apply(x,scene,frames,n,expected,ledger,now,fps=FPS,diagnostic=False,wi
     if expected[0] not in ('movie','color','effect'):
         raise MovieUnavailable('Movie requires a lit non-RT mode')
     validate(scene)
-    if now>=movie_safe_until(now) and movie_gain(scene,now)>.10:
+    if now>=movie_safe_until(now) and movie_gain(scene,now)>.08:
         raise MovieUnavailable('Close to brightness boundary')
     scaled,gain=movie_frames(scene,frames,now)
     if not scaled or any(len(f)!=4*n for f in scaled): raise ValueError('Invalid movie frames')
@@ -1069,9 +1068,8 @@ PRODUCTION_MOVIE_FPS=15
 PRODUCTION_MOVIE_NAME='AI'
 
 def production_gain(scene,now):
-    # Preempt downward transitions: if upload is slow or memory is full,
-    # hybrid RT is chosen before the actual boundary.
-    return min(scene['brightness'],brightness_cap(now),brightness_cap(now+timedelta(minutes=3)))
+    # Daypart changes occur at 06:00 and 23:00, not three minutes early.
+    return min(scene['brightness'],brightness_cap(now))
 
 
 def production_movie(x,info,scene,frames,expected,ledger,now,cleanup='off'):
@@ -1124,6 +1122,8 @@ def production_movie(x,info,scene,frames,expected,ledger,now,cleanup='off'):
             raise MovieUnavailable('Cleanup refused: original selection or playlist not verified AI-only')
     if production_gain(scene,datetime.now(timezone.utc))<gain:
         raise MovieUnavailable('Brightness cap changed before upload')
+    if need_upload and production_gain(scene,now+timedelta(minutes=3))<gain:
+        raise MovieUnavailable('Bright upload deferred near 23:00 boundary; RT can keep full brightness until 23:00')
     def guard_off(selection=True):
         if STOP.is_set() or x.req('led/mode')['mode']!='off':
             raise RuntimeError('OFF upload interrupted or mode changed; paused')
@@ -1255,7 +1255,7 @@ def run():
     if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto','movie_test','movie_test_color','movie_test_uuid','movie_test_off') or not 60<=poll<=600: raise ValueError('Invalid options')
     cleanup=cfg.get('movie_cleanup','off')
     if cleanup not in ('off','ai_only'): raise ValueError('Invalid movie_cleanup option')
-    x=Xled(host); LOG.info('Twinkly AI Director 1.2.6 | mode=%s',mode)
+    x=Xled(host); LOG.info('Twinkly AI Director 1.2.7 | mode=%s',mode)
     info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
     if mode=='diagnostic':
         LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')
