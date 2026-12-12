@@ -1,7 +1,6 @@
 name: Twinkly hourly scene
 on:
-  schedule:
-    - cron: '17 * * * *'
+  # Automatic schedule paused; manual dispatch remains available.
   workflow_dispatch:
 permissions:
   contents: write
