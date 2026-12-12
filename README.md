@@ -1,4 +1,4 @@
-# Twinkly AI Director — 1.2.6
+# Twinkly AI Director — 1.2.7
 
 Local, spatial animation playback for Twinkly RGBW lights in Home Assistant. The app uses the existing photographic map, renders frames locally and streams them over XLED RT. It can play the shared, externally generated AI scene feed or a built-in animation. No OpenAI API key or inbound internet access is required.
 
@@ -31,7 +31,7 @@ For updates, refresh the app store and use Update when a new version appears. Ba
 
 ### Option B — Samba / manual installation
 
-Download [Twinkly AI Director 1.2.6 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.2.6_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
+Download [Twinkly AI Director 1.2.7 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.2.7_Samba.zip). Extract its twinkly_ai_director directory into the Home Assistant local apps/addons share (commonly addons via Samba). Refresh the app store, find the local app and install or rebuild it. Follow the same configuration steps. When upgrading, stop the app before replacing files and preserve a backup.
 
 ## Compatibility and features
 
@@ -39,7 +39,7 @@ Download [Twinkly AI Director 1.2.6 Samba ZIP](https://github.com/mpuchara/HA_TW
 - RGBW lights, 1–1200 LEDs; RT requires firmware 2.4.14 or later and a complete spatial map for mapped modes. Other RGB/RGB+W variants are not claimed to work. A 600-LED RGBW Gen 2 controller was used in hardware tests of 1.1.2.
 - Existing photographic 2D/3D layout; XY and cylindrical projection (requires depth). 25 FPS RT streaming, WRGB output.
 - Continuous rt_gif and rt_auto, two-second transitions, validated local cache and a built-in fallback. Rejected/unavailable feed does not intentionally stop the animation.
-- Local brightness ceiling based on Europe/Warsaw: 100% 07:00–22:00, 23% 22:00–23:00, 10% 23:00–07:00. No global brightness write.
+- Local brightness ceiling based on Europe/Warsaw: 100% 06:00–23:00, 8% 23:00–06:00. No global brightness write.
 - No forced power-on, remote code execution or network configuration changes. Manual mode/brightness changes stop RT; restart manually when desired.
 - See [app documentation](twinkly_ai_director/DOCS.md) and [changelog](twinkly_ai_director/CHANGELOG.md).
 
@@ -103,4 +103,8 @@ Stop the add-on, start an existing MOVIE in the official app, then close the app
 
 Set `mode: hybrid_auto`, `poll_seconds: 120`, `movie_cleanup: 'ai_only'` (or 'off' to prohibit all deletion). The add-on can start from an already lit MOVIE, COLOR, EFFECT or RT controller. It uses the hardware-tested short technical movie name AI, fresh lowercase UUID v4, WRGB frames at 15 FPS (resampled from the 25 FPS source while preserving approximate duration) and a brief intentional OFF transaction. Full scene names remain in logs and cached scene JSON. The device may briefly go dark during upload. Close other controllers: an external OFF command issued during the deliberate OFF window cannot be distinguished from the add-on's own OFF. Initial OFF is never overridden. Ambiguous writes stop further writes and may leave the tree OFF; clean creation rejection restores the original mode when verified. The first successful hardware test was at 75 frames; longer films, duplicate short names, automatic transfers from RT and physical colors still require hardware validation.
 
-Capacity uses the reported movie count limit capped at 55 (fallback 15), with one spare frame. Previously verified movies with the same scene/frame digest can be reused. AI-only cleanup is permitted only with an empty playlist, an owned original selection and verified local archives of every stored film; the controller's bulk delete endpoint is used, never a partial deletion of foreign films. If any foreign film remains, no deletion occurs and hybrid mode falls back to RT for the rest of the session. Restart to retry MOVIE. The same safe fallback applies to clean creation rejection or other pre-write MovieUnavailable conditions. No global brightness writes; lower scheduled caps are applied up to three minutes early and higher caps at their scheduled time. A movie can remain at its last baked brightness if the add-on stops. Prior diagnostics remain, except the unused XLED library variant, whose dependency has been removed. The legacy auto/test and historical diagnostics retain their old protocol; use hybrid_auto for normal operation.
+Capacity uses the reported movie count limit capped at 55 (fallback 15), with one spare frame. Previously verified movies with the same scene/frame digest can be reused. AI-only cleanup is permitted only with an empty playlist, an owned original selection and verified local archives of every stored film; the controller's bulk delete endpoint is used, never a partial deletion of foreign films. If any foreign film remains, no deletion occurs and hybrid mode falls back to RT for the rest of the session. Restart to retry MOVIE. The same safe fallback applies to clean creation rejection or other pre-write MovieUnavailable conditions. No global brightness writes. In 1.2.7 the day/night ceiling changes at 23:00 and 06:00; bright new MOVIE uploads are deferred in the three minutes before 23:00 to avoid crossing the boundary. Hybrid fallback to RT can maintain the daytime level until 23:00. A movie can remain at its last baked brightness if the add-on stops. Prior diagnostics remain, except the unused XLED library variant, whose dependency has been removed. The legacy auto/test and historical diagnostics retain their old protocol; use hybrid_auto for normal operation.
+
+## 1.2.7: Updated brightness schedule
+
+The local ceiling is 100% from 06:00 to 22:59 and 8% from 23:00 to 05:59, Europe/Warsaw. Lower scene-requested brightness remains honored. There is no 22:00 dimming step or early cap change. New bright MOVIE uploads within three minutes of 23:00 are deferred; hybrid mode can switch to RT. The active MOVIE is updated when the ceiling changes, subject to controller response and memory safeguards. The controller's global brightness is unchanged. The add-on must run to enforce the schedule; a new daytime scene may be needed after a lower-brightness overnight scene. The AI scene publisher designs slightly dimmer colored backgrounds; this is a scene design rule, not a second local dimmer.
