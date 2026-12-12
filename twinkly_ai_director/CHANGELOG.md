@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.7 — Day/night schedule
+
+- Local scene ceiling 100% from 06:00 to 23:00 and 8% overnight, Europe/Warsaw; no 22:00 intermediate threshold.
+- Both automatic RT and MOVIE honor the new schedule. Bright new uploads near 23:00 are deferred; global brightness untouched. Scene-requested lower brightness remains honored.
+- Physical timing depends on active control, network and movie upload. No change to movie ownership or cleanup protections.
+
 ## 1.2.6 — Automatic MOVIE
 
 - Use successful OFF, short AI name, UUID v4 and 15 FPS upload path in movie_auto and hybrid_auto.
