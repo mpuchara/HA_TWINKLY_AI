@@ -23,3 +23,5 @@ jobs:
       - run: python scripts/hourly_scene.py
         env:
           GH_TOKEN: ${{ github.token }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_SCENE_MODEL: gpt-4.1-mini
