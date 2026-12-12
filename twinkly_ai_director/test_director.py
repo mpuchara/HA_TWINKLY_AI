@@ -55,7 +55,7 @@ class Tests(unittest.TestCase):
     def test_night_quantization_rejected(self):
         self.assertFalse(d.spatially_varied([d.scale_frame(bytes([0,1,0,0,0,0,0,0]),.08/.35)]))
     def test_brightness(self):
-        for h,cap in [(5,.10),(6,1.0),(15,1.0),(16,1.0),(20,1.0),(21,.23),(22,.10)]: self.assertEqual(d.brightness_cap(datetime(2026,12,7,h,0,tzinfo=timezone.utc)),cap)
+        for h,cap in [(4,.08),(5,1.0),(6,1.0),(15,1.0),(16,1.0),(20,1.0),(21,1.0),(22,.08)]: self.assertEqual(d.brightness_cap(datetime(2026,12,7,h,0,tzinfo=timezone.utc)),cap)
     def test_full_brightness_validation_and_scaling(self):
         s={**self.scene,'brightness':1.0}
         self.assertEqual(d.validate(s,False),s)
@@ -177,13 +177,13 @@ class MovieTests(unittest.TestCase):
 
     def test_night_baked_brightness(self):
         scaled,gain=d.movie_frames(self.scene,self.frames,datetime(2026,12,11,23,tzinfo=timezone.utc))
-        self.assertEqual(gain,.10)
-        self.assertEqual(max(max(f) for f in scaled),26)
+        self.assertEqual(gain,.08)
+        self.assertEqual(max(max(f) for f in scaled),20)
 
     def test_boundary_no_writes(self):
         x=self.MovieController()
         with self.assertRaises(d.MovieUnavailable):
-            d.movie_apply(x,self.scene,self.frames,2,self.expected,self.ledger,datetime(2026,12,11,20,59,30,tzinfo=timezone.utc))
+            d.movie_apply(x,self.scene,self.frames,2,self.expected,self.ledger,datetime(2026,12,11,21,59,30,tzinfo=timezone.utc))
         self.assertEqual(x.writes,[])
 
     def test_unowned_existing_movie_rejected(self):
@@ -688,10 +688,10 @@ class ProductionMovieTests(unittest.TestCase):
         with self.assertRaises(d.MovieUnavailable): self.apply(x,'ai_only')
         self.assertEqual(x.writes,[])
 
-    def test_preemptive_brightness_caps(self):
+    def test_exact_brightness_caps(self):
         scene={**self.scene,'brightness':1.0}
         # December Warsaw: UTC+1.
-        for hour,minute,cap in ((20,56,1.0),(20,57,.23),(21,57,.10),(5,59,.10),(6,0,1.0)):
+        for hour,minute,cap in ((20,56,1.0),(20,57,1.0),(21,57,1.0),(21,59,1.0),(22,0,.08),(4,59,.08),(5,0,1.0)):
             self.assertEqual(d.production_gain(scene,datetime(2026,12,11,hour,minute,tzinfo=timezone.utc)),cap)
 
 if __name__=='__main__': unittest.main()
