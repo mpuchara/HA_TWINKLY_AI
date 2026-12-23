@@ -6,6 +6,7 @@ Instructions for coding agents and setup assistants, including Codex. Apply with
 
 - [Operational configuration guide](docs/CONFIGURATION.md): human setup, assistant prompt, authorized Supervisor API runbook and troubleshooting (English and Polish).
 - [App documentation](twinkly_ai_director/DOCS.md), [config.yaml](twinkly_ai_director/config.yaml), [changelog](twinkly_ai_director/CHANGELOG.md). Check the current version and schema first.
+- [ChatGPT scheduled publisher setup](docs/PUBLISHER.md): full prompts, authorized access, exact cadence, independent deduplicated retry, validation. Do not create publishing tasks when merely configuring a consumer.
 - App: twinkly_ai_director 1.2.7; public scenes/current.json. Preserve legacy custom_components/twinkly_ai unless explicitly working on it.
 
 ## Configuring a user's Home Assistant
@@ -26,6 +27,7 @@ Instructions for coding agents and setup assistants, including Codex. Apply with
 
 ## Publishing scenes (only with explicit repository authorization)
 
+- If the owner requests scheduled scene publication, follow docs/PUBLISHER.md, check existing tasks and update rather than duplicate: main hourly :00, verification/retry :15 only if the expected scene is absent. Confirm the saved schedules and actual GitHub write capability. If unavailable, identify the blocker and never claim success from a task status alone.
 - Normal installs are read-only consumers of shared scenes/current.json; installation does not create an AI scheduler. Never write the public feed for arbitrary user setup.
 - A publisher may generate a new original scene and replace only scenes/current.json: fetch current blob SHA, generate and independently validate media/schema, update_file on main with the current SHA, fetch again and compare full JSON/media bytes. On conflict, re-read and retry without overwriting an unrelated change; never claim success without verified write.
 - Schema from renderer.py: UUID id, ASCII name matching [A-Za-z0-9 _-] 1–24, brightness 0.05–1.0, expires_at timezone-aware (future, <=6h). media pattern requires media_b64, projection xy/cylinder, flip_y and white_channel booleans. Decoded media <=192 KiB, <=256×256, <=480 frames / 30 seconds. Native wave/snow/spiral/sparkle/breathing supports 2–5 explicit RGBW colors, cycles 1–2. No unknown fields. Follow current publisher instructions when they require GIF only.
