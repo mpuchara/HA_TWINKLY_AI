@@ -1,59 +1,63 @@
 # Twinkly AI Director 1.2.7
 
-Local animation streaming for mapped Twinkly RGBW lights. No ChatGPT or OpenAI API key is needed to play the public scene feed. The app renders scenes locally and communicates directly with the controller over the LAN.
+Local animation playback for spatially mapped Twinkly RGBW lights. No ChatGPT or OpenAI API key is required to play the shared public scene feed. Rendering and controller commands are local.
+
+**New installation / configuration:** [complete setup guide for users and ChatGPT/Codex](https://github.com/mpuchara/HA_TWINKLY_AI/blob/main/docs/CONFIGURATION.md). Coding-agent instructions: [AGENTS.md](https://github.com/mpuchara/HA_TWINKLY_AI/blob/main/AGENTS.md). Use these instructions for both manual and authorized automatic installation.
 
 ## Requirements
 
-- Home Assistant OS with Supervisor, on aarch64 (e.g. Raspberry Pi 5) or amd64.
-- Twinkly RGBW controller, 1–1200 LEDs, firmware 2.4.14 or newer. Tested physically with 600 RGBW Gen 2 LEDs on 1.1.2; other devices and 1.1.3 hardware operation are not yet verified.
-- A complete photographic 2D/3D mapping made in the official Twinkly app (required for spatial modes); 3D depth for cylindrical projection.
-- Private LAN IPv4 address, reachable from Home Assistant over HTTP and UDP port 7777. No internet port forwarding. Internet access is needed for the public scene feed, not for the local ribbon.
+- Home Assistant OS with Supervisor, aarch64 or amd64.
+- Twinkly RGBW, 1–1,200 LEDs; RT requires firmware >=2.4.14. A 600 RGBW Gen 2 has been used in hardware testing.
+- Complete official photographic 2D/3D layout; cylinder projection needs depth.
+- Private controller IPv4 reachable over LAN HTTP and UDP 7777. HTTPS output to GitHub for the feed; no inbound ports.
 
 ## First start
 
-1. Stop other Twinkly AI Director instances. If migrating from a Samba-installed local app, back up its configuration and stop it before using the repository version. Do not run both.
-2. Open Configuration. Set your controller's own IP address and leave mode at diagnostic. Save and start; check Logs for controller profile and LED count.
-3. Turn on the lights in the official Twinkly app, select a normal effect and close the app. Stop competing automations that control the same lights during testing.
-4. Set mode to rt_spatial, save and restart. Expect red at the top, yellow in the middle and green at the bottom. This test ends after 60 seconds; the controller may resume its previous movie.
-5. Set mode to rt_gif and restart for continuous Blue Ribbon Recovery, or rt_auto for continuous playback of the public scene feed.
+1. Check for any existing local/repository version or historical HACS integration. Back up configuration; never run multiple controllers simultaneously.
+2. In Configuration enter actual controller IP (not the HA IP), select diagnostic, save/start and check controller profile and LED count in logs.
+3. With user's permission, lights already on using official app and other clients closed, select rt_spatial and restart to test mapping for 60 seconds. Expect red top, yellow middle, green bottom. Observe actual tree.
+4. Choose rt_auto for initial production use or hybrid_auto if MOVIE is desired and a brief intentional OFF transaction is acceptable. Save and restart. Check logs and seek physical confirmation. Use rt_gif only for local animation tests.
+5. Enable Start on boot only for verified normal operation if desired.
 
-Example configuration (replace the example address with your own):
-
+Safe initial options — replace the example address with your actual Twinkly IP:
 ```yaml
 twinkly_ip: "192.168.1.100"
-mode: hybrid_auto
+mode: diagnostic
 poll_seconds: 120
 movie_cleanup: 'off'
 ```
 
-## Modes
+`poll_seconds` range: 60–600 (default 120). Use `movie_cleanup: 'off'` unless separately authorized; ai_only has destructive bulk-delete implications and strict archive/ownership/playlist guards.
+
+## Modes (1.2.7)
 
 | Mode | Purpose |
 | --- | --- |
 | diagnostic | Read controller capabilities; no login or lighting commands |
 | probe | Authenticated capability inspection |
-| rt_channels | RGBW channel test; 60 seconds |
-| rt_index | Wiring-index color groups; 60 seconds |
-| rt_spatial | Three spatial height bands; 60 seconds |
-| rt_test | Procedural test; 60 seconds |
-| rt_gif | Continuous local moving blue ribbon |
-| rt_auto | Continuous public scene feed, cached scene and local fallback |
-| test / auto | Legacy movie upload modes; not recommended for GIF playback |
+| rt_channels / rt_index / rt_spatial / rt_test | 60-second channel, wiring, mapping and procedural tests |
+| rt_gif | Continuous local moving Blue Ribbon Recovery |
+| rt_auto | Continuous public scene feed via 25 FPS RT, cache and built-in local recovery; recommended first production mode |
+| hybrid_auto | Prefer guarded stored MOVIE (15 FPS) with safe RT fallback for session; brief intentional OFF transaction; firmware/capacity limitations |
+| movie_auto | Advanced MOVIE only; may retain existing safe movie if a new upload fails |
+| movie_test / movie_test_color / movie_test_uuid / movie_test_off | Advanced one-shot diagnostic modes; may allocate movie slots and momentarily alter display. Explicit approval before using |
+| test / auto | Legacy modes; not recommended for modern GIF playback |
 
 ## Operation and troubleshooting
 
-The scene feed is checked every 120 seconds by default (60–600 seconds). Its author controls when a new scene is published; this app does not generate scenes with an AI model and does not guarantee hourly changes. The default feed is fixed in the source to this repository's scenes/current.json. New valid scenes crossfade over two seconds. Invalid or uniform frames are rejected. Cached scenes may be retained up to 24 hours after expiry, then the local ribbon takes over. The scene brightness ceiling is 100% from 06:00 to 23:00 and 8% from 23:00 to 06:00, in Europe/Warsaw (currently hardcoded). The controller's global brightness remains unchanged.
+The scene feed is checked every 120 seconds by default; the external publisher controls its frequency. Installation does not create an AI task or guarantee new scenes. The public URL is fixed. Valid RT scenes crossfade over two seconds; invalid/uniform raster output is rejected. Cached RT scenes may be retained up to 24h after expiry, then local ribbon recovery takes over. The scene gain cap is 100% 06:00–22:59 and 8% 23:00–05:59 Europe/Warsaw; lower requested gains are respected. Global brightness remains untouched. A stored MOVIE may retain baked brightness after the app stops.
 
-If all lights show one color, test rt_spatial and rt_gif and review frame diagnostics. If RT stops when another client changes the mode or brightness, stop conflicting automations and restart manually. The app intentionally does not force RT after a possible manual override or switch lights on automatically. An HTTP 401 may indicate another client has invalidated the XLED session. UDP has no pixel acknowledgement. A successful log entry does not prove the physical result.
+Look in Logs for `Controller: LEDs=...`, `Spatial map`, `RT active`, `MOVIE confirmed`, `MOVIE unavailable`, `MOVIE -> RT fallback for this session`, `Rejected new scene or feed unavailable`, or `PAUSED`. Verify actual light output separately. On manual override, do not force playback again: confirm user's intent and restart manually. Close competing Twinkly clients if authentication fails. Use the [troubleshooting table](https://github.com/mpuchara/HA_TWINKLY_AI/blob/main/docs/CONFIGURATION.md#6-troubleshooting).
 
-Keep IP addresses, tokens, full LED maps and unredacted logs private. The public feed contains only declarative scenes. It is fetched over HTTPS; no remote code is executed.
+Keep private IPs, tokens, full LED maps and unredacted logs private. Do not expose Supervisor or controller ports to the internet. The feed is declarative data, not remote code.
 
-## Polski
+## Polska instrukcja
 
-W konfiguracji wpisz własny adres IPv4 sterownika, ustaw najpierw diagnostic i sprawdź logi. Włącz lampki w oficjalnej aplikacji i wykonaj test rt_spatial (60 s). Następnie wybierz rt_auto albo rt_gif. Nie uruchamiaj dwóch instancji jednocześnie. Przy ręcznej zmianie trybu sterownik nie jest ponownie przejmowany na siłę. Jasność według czasu Europe/Warsaw; ustawienie jest obecnie zapisane w kodzie.
+[Instrukcja po polsku i gotowy prompt dla ChatGPT/Codexa](https://github.com/mpuchara/HA_TWINKLY_AI/blob/main/docs/CONFIGURATION.md#polska-instrukcja-szybkiego-startu). Zacznij od diagnostic, zweryfikuj log, potem rt_spatial i wybierz rt_auto albo świadomie hybrid_auto. Asystent używa tylko uprawnionego dostępu do HA albo prowadzi przez interfejs. Nie usuwa filmów ani nie zmienia globalnej jasności.
 
-Pełna instrukcja instalacji: https://github.com/mpuchara/HA_TWINKLY_AI#installation
+## Historical and advanced MOVIE notes
 
+The following version-specific sections preserve the technical history of diagnostics and upload behavior. For current 1.2.7 production settings, use the mode table and configuration guide above. Later version notes supersede earlier parameters.
 
 ## Experimental MOVIE and hybrid modes (1.2.1)
 
