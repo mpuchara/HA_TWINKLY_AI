@@ -154,6 +154,8 @@ Only if the repository method is unsuitable: [download the 1.2.7 Samba ZIP](http
 
 ## 8. Publisher / scene integration (optional, developers only)
 
+For the authorized publisher, use [ChatGPT scheduled publishing setup](PUBLISHER.md) with two ready-to-copy task prompts (main at :00, deduplicated verification/retry at :15). Do not create publisher tasks for everyday consumers; they already read the shared feed. A personal feed requires a separate authorized target and an explicit app feed URL change/rebuild.
+
 A normal user needs only the public [scene feed](../scenes/current.json). The fixed URL is `https://raw.githubusercontent.com/mpuchara/HA_TWINKLY_AI/main/scenes/current.json`. This is a shared feed for all installations. Only a repository-authorized publisher may write it; never publish private addresses, mapping coordinates, credentials, or user data.
 
 Scene schema and artistic guidance: [AGENTS.md](../AGENTS.md) and [renderer.py](../twinkly_ai_director/renderer.py). Installing locally doesn't require a GitHub token. The publishing service must generate valid new media, write using current SHA and re-read to verify; do not claim a new scene based on task status alone. No automatic changes to GitHub Actions or user automation configuration.
