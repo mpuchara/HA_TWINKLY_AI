@@ -4,6 +4,8 @@ Local animation playback for spatially mapped Twinkly RGBW lights. No ChatGPT or
 
 **New installation / configuration:** [complete setup guide for users and ChatGPT/Codex](https://github.com/mpuchara/HA_TWINKLY_AI/blob/main/docs/CONFIGURATION.md). Coding-agent instructions: [AGENTS.md](https://github.com/mpuchara/HA_TWINKLY_AI/blob/main/AGENTS.md). Use these instructions for both manual and authorized automatic installation.
 
+**ChatGPT scheduled scene publishing (authorized owner only):** [ready-to-copy publisher and retry task instructions](https://github.com/mpuchara/HA_TWINKLY_AI/blob/main/docs/PUBLISHER.md). Ordinary users consume the shared feed; they do not need to configure these tasks.
+
 ## Requirements
 
 - Home Assistant OS with Supervisor, aarch64 or amd64.
