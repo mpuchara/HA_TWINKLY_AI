@@ -10,6 +10,7 @@ Local, spatial RGBW animation playback for Home Assistant OS. Twinkly AI Directo
 | --- | --- |
 | Install and configure with Home Assistant | [Complete installation and configuration guide](docs/CONFIGURATION.md) |
 | Use ChatGPT or Codex to configure the app | [Copyable assistant prompt and automatic setup runbook](docs/CONFIGURATION.md#5-codex--assistant-automated-setup-runbook) |
+| Set up hourly ChatGPT scene publishing and retry tasks (authorized publisher only) | [Scheduled publisher guide and ready-to-copy prompts](docs/PUBLISHER.md) |
 | Let a coding agent work on this repository | [AGENTS.md](AGENTS.md) |
 | Diagnose an installation / advanced MOVIE modes | [App documentation](twinkly_ai_director/DOCS.md) · [Troubleshooting](docs/CONFIGURATION.md#6-troubleshooting) |
 | Read Polish instructions | [Polska instrukcja](docs/CONFIGURATION.md#polska-instrukcja-szybkiego-startu) |
@@ -57,7 +58,7 @@ The [agent setup guide](docs/CONFIGURATION.md#5-codex--assistant-automated-setup
 
 [scenes/current.json](scenes/current.json) is a public, read-only-from-the-app HTTPS feed. The separate publisher may replace it with a new scene; the add-on polls every 120 seconds by default (60–600). Installation does not create an AI automation or guarantee hourly publication. All normal installations use the same public scene, mapped locally to their own lights. Never publish IP addresses, mapping coordinates, credentials or other private information.
 
-Schema: media (base64 GIF/PNG/WebP; decoded size ≤192 KiB, dimensions ≤256×256, ≤480 source frames and ≤30 seconds playback; projection xy or cylinder, flip_y, white_channel) or native patterns (wave, snow, spiral, sparkle, breathing; RGBW palette of 2–5 colors, cycles 1–2). Both use UUID id, ASCII name 1–24, brightness 0.05–1.0, pattern, timezone-aware future expiry no more than six hours ahead. Uniform spatial output can be rejected. Authorized publishers: see [AGENTS.md](AGENTS.md#publishing-scenes-only-with-explicit-repository-authorization).
+Schema: media (base64 GIF/PNG/WebP; decoded size ≤192 KiB, dimensions ≤256×256, ≤480 source frames and ≤30 seconds playback; projection xy or cylinder, flip_y, white_channel) or native patterns (wave, snow, spiral, sparkle, breathing; RGBW palette of 2–5 colors, cycles 1–2). Both use UUID id, ASCII name 1–24, brightness 0.05–1.0, pattern, timezone-aware future expiry no more than six hours ahead. Uniform spatial output can be rejected. Authorized publishers: see [scheduled ChatGPT task setup](docs/PUBLISHER.md), including two coordinated hourly tasks, publication verification, retry and deduplication, and [AGENTS.md](AGENTS.md#publishing-scenes-only-with-explicit-repository-authorization).
 
 ## Polska instrukcja
 
@@ -65,7 +66,7 @@ Schema: media (base64 GIF/PNG/WebP; decoded size ≤192 KiB, dimensions ≤256×
 2. Zainstaluj Twinkly AI Director, wpisz rzeczywisty adres IP lampek, ustaw `diagnostic`, `poll_seconds: 120` i `movie_cleanup: 'off'`. Zapisz, uruchom i sprawdź log.
 3. Sprawdź mapę fotograficzną w oficjalnej aplikacji Twinkly. Przy już włączonych lampkach zamknij aplikację i przetestuj `rt_spatial`. Następnie wybierz `rt_auto` lub świadomie `hybrid_auto`, zapisz i uruchom ponownie.
 
-[Pełna instrukcja i gotowe polecenie do ChatGPT/Codexa](docs/CONFIGURATION.md#polska-instrukcja-szybkiego-startu). Nie trzeba mieć klucza OpenAI. Asystent może sam wykonać instalację tylko wtedy, gdy ma uprawniony dostęp do Twojego Home Assistant; inaczej poprowadzi przez interfejs.
+[Pełna instrukcja i gotowe polecenie do ChatGPT/Codexa](docs/CONFIGURATION.md#polska-instrukcja-szybkiego-startu). [Zadania cykliczne w ChatGPT – instrukcja dla uprawnionego publikującego](docs/PUBLISHER.md#polska-instrukcja). Zwykły odbiorca feedu nie wymaga tych zadań. Nie trzeba mieć klucza OpenAI. Asystent może sam wykonać instalację tylko wtedy, gdy ma uprawniony dostęp do Twojego Home Assistant; inaczej poprowadzi przez interfejs.
 
 ## Development and limitations
 
