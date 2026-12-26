@@ -1,4 +1,4 @@
-"""Bounded RGBW scenes rendered into XLED WRGB frames."""
+"""Bounded RGBW scenes rendered into XLED RGB or WRGB frames."""
 import math
 import re
 import uuid
@@ -65,7 +65,18 @@ def positions(layout,n):
     except (AttributeError,TypeError,ValueError):
         return fallback
 
-def render(scene,layout,n):
+def pixel_bytes(r,g,b,w,gain=1.0,channels=4):
+    """Convert scene RGBW to the controller's wire order without losing white."""
+    if channels==4:
+        return bytes(round(v*gain) for v in (w,r,g,b))
+    if channels==3:
+        mixed=(r+w,g+w,b+w)
+        divisor=max(255,max(mixed))
+        return bytes(round(v*255/divisor*gain) for v in mixed)
+    raise ValueError('Unsupported pixel width')
+
+
+def render(scene,layout,n,channels=4):
     validate(scene,False)
     if type(n) is not int or not 1<=n<=1200:
         raise ValueError('Invalid LED count')
@@ -82,6 +93,7 @@ def render(scene,layout,n):
             q=0.5+0.5*math.sin(2*math.pi*phase)
             p=q*(len(colors)-1); k=min(int(p),len(colors)-2); v=p-k
             gain=scene['brightness']*(0.30+0.70*q if mode in ('snow','sparkle','breathing') else 1)
-            r,g,b,w=[round((a+(b-a)*v)*gain) for a,b in zip(colors[k],colors[k+1])]
-            out.extend((w,r,g,b))
+            r,g,b,w=[a+(b-a)*v for a,b in zip(colors[k],colors[k+1])]
+            out.extend(pixel_bytes(r,g,b,w,gain,channels))
     return bytes(out)
+

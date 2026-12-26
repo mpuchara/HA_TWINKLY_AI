@@ -16,7 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 from urllib.error import HTTPError, URLError
-from renderer import validate,render,FPS,FRAMES
+from renderer import validate,render,pixel_bytes,FPS,FRAMES
 from media import mapped_points, raster_frames
 
 FEED='https://raw.githubusercontent.com/mpuchara/HA_TWINKLY_AI/main/scenes/current.json'
@@ -42,7 +42,7 @@ OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url,method='GET',payload=None,headers=None,limit=262144,timeout=25):
     headers=dict(headers or {})
     headers.setdefault('Accept','application/json')
-    headers.setdefault('User-Agent','Twinkly-AI-Director/1.2.7')
+    headers.setdefault('User-Agent','Twinkly-AI-Director/1.3.0')
     if isinstance(payload,dict):
         payload=json.dumps(payload,separators=(',',':')).encode()
         headers['Content-Type']='application/json'
@@ -227,7 +227,7 @@ def test_scene():
     return {'id':str(uuid.uuid5(uuid.NAMESPACE_URL,'twinkly-ai-director/test/0.2.0')),'name':'AI Golden Snow','pattern':'snow','palette':[[5,15,65,20],[180,115,15,40],[0,0,0,220]],'brightness':0.30,'cycles':1,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()}
 
 def fetch_scene():
-    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.2.7'},limit=270336)
+    s=request_json(FEED+'?t='+str(int(time.time())//60),headers={'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'Twinkly-AI-Director/1.3.0'},limit=270336)
     if s=={}: return None
     try: return validate(s)
     except (TypeError,ValueError,AttributeError) as exc:
@@ -270,11 +270,22 @@ def arm_auto(state, baseline):
     elif baseline != state['baseline']:
         raise RuntimeError('Auto paused: manual override or changed brightness since previous baseline; no automatic re-arming')
 
-def rt_packets(token, frame):
-    """XLED generation II v3: 900-byte fragments, WRGB pixels."""
+def controller_channels(info):
+    """Use the declared profile; refuse inconsistent or unknown wire formats."""
+    channels={'RGB':3,'RGBW':4}.get(info.get('led_profile'))
+    if channels is None:
+        raise RuntimeError('Unsupported LED profile; expected RGB or RGBW')
+    reported=info.get('bytes_per_led')
+    if reported is not None and (type(reported) is not int or reported!=channels):
+        raise RuntimeError('Controller LED profile and bytes_per_led disagree')
+    return channels
+
+
+def rt_packets(token, frame, channels=4):
+    """XLED generation II v3: 900-byte fragments, RGB or WRGB pixels."""
     key=base64.b64decode(token,validate=True)
-    if len(key)!=8 or not frame or len(frame)%4 or len(frame)>4800:
-        raise ValueError('Invalid RT token or RGBW frame length')
+    if channels not in (3,4) or len(key)!=8 or not frame or len(frame)%channels or len(frame)>1200*channels:
+        raise ValueError('Invalid RT token or frame length')
     return [b'\x03'+key+b'\x00\x00'+bytes([i//900])+frame[i:i+900] for i in range(0,len(frame),900)]
 
 
@@ -312,39 +323,41 @@ def rt_check(x, expected):
             LOG.info('RT control read recovered; continuing with current session')
         return
 
-def rt_frames(scene, layout, n, check_expiry=True):
+def rt_frames(scene, layout, n, check_expiry=True, channels=4):
     validate(scene,check_expiry)
     mapped_points(layout,n)
     if scene['pattern']=='media':
-        frames=raster_frames(scene,layout,n)
+        frames=raster_frames(scene,layout,n,channels)
         LOG.info('Raster media mapped: %s frames, %s LEDs, projection=%s',len(frames),n,scene['projection'])
         return frames
-    raw=render(scene,layout,n)
-    size=n*4
+    raw=render(scene,layout,n,channels)
+    size=n*channels
     if len(raw)!=FRAMES*size: raise RuntimeError('Invalid rendered frame length')
     return [raw[i:i+size] for i in range(0,len(raw),size)]
 
 
-def frame_stats(frames,n,label):
-    if not frames or any(len(f)!=4*n for f in frames):
-        raise ValueError('Invalid RGBW frame length')
-    counts=[len(set(f[i:i+4] for i in range(0,len(f),4))) for f in frames]
-    LOG.info('Frame diagnostics %s: WRGB bytes=%s frames=%s unique colors min/max=%s/%s samples=%s',label,4*n,len(frames),min(counts),max(counts),[list(frames[0][4*i:4*i+4]) for i in range(0,n,max(1,n//6))])
-    LOG.info('RT fragments payload sizes=%s', [min(900,4*n-i) for i in range(0,4*n,900)])
+def frame_stats(frames,n,label,channels=4):
+    if channels not in (3,4) or not frames or any(len(f)!=channels*n for f in frames):
+        raise ValueError('Invalid frame length')
+    counts=[len(set(f[i:i+channels] for i in range(0,len(f),channels))) for f in frames]
+    LOG.info('Frame diagnostics %s: %s bytes=%s frames=%s unique colors min/max=%s/%s samples=%s',label,'RGB' if channels==3 else 'WRGB',channels*n,len(frames),min(counts),max(counts),[list(frames[0][channels*i:channels*(i+1)]) for i in range(0,n,max(1,n//6))])
+    LOG.info('RT fragments payload sizes=%s', [min(900,channels*n-i) for i in range(0,channels*n,900)])
     return frames
 
 
-def diagnostic_frames(mode,layout,n):
+def diagnostic_frames(mode,layout,n,channels=4):
     palette=[(0,20,0,0),(0,0,20,0),(0,0,0,20),(20,0,0,0),(0,20,12,0),(0,0,12,20)]
+    palette=[pixel_bytes(r,g,b,w,channels=channels) for w,r,g,b in palette]
     if mode=='rt_channels':
-        return [bytes(c)*n for c in palette[:4] for _ in range(8*FPS)]
+        # The fourth phase is simulated RGB white on three-channel devices.
+        return [c*n for c in palette[:4] for _ in range(8*FPS)]
     if mode=='rt_index':
-        return [b''.join(bytes(palette[min(5,i*6//n)]) for i in range(n))]
+        return [b''.join(palette[min(5,i*6//n)] for i in range(n))]
     points=mapped_points(layout,n)
     if mode=='rt_spatial':
-        return [b''.join(bytes(palette[0] if y>=2/3 else palette[4] if y>=1/3 else palette[1]) for x,y,z in points)]
+        return [b''.join(palette[0] if y>=2/3 else palette[4] if y>=1/3 else palette[1] for x,y,z in points)]
     if mode=='rt_gif':
-        return raster_frames(local_recovery_scene(),layout,n)
+        return raster_frames(local_recovery_scene(),layout,n,channels)
     raise ValueError('Unknown RT diagnostic')
 
 
@@ -376,26 +389,26 @@ def scale_frame(frame, gain):
     return frame.translate(bytes(round(i*gain) for i in range(256)))
 
 
-def spatially_varied(frames):
+def spatially_varied(frames,channels=4):
     # Reject uniform output even at the overnight brightness limit.
-    return sum(len(set(f[i:i+4] for i in range(0,len(f),4)))>=2 for f in frames)*2>=len(frames)
+    return sum(len(set(f[i:i+channels] for i in range(0,len(f),channels)))>=2 for f in frames)*2>=len(frames)
 
 
-def checked_frames(scene, layout, n, check_expiry=True):
-    frames=frame_stats(rt_frames(scene,layout,n,check_expiry),n,scene['name'])
+def checked_frames(scene, layout, n, check_expiry=True, channels=4):
+    frames=frame_stats(rt_frames(scene,layout,n,check_expiry,channels),n,scene['name'],channels)
     night_gain=min(1,.08/scene['brightness'])
     night=[scale_frame(f,night_gain) for f in frames]
-    if not spatially_varied(frames) or not spatially_varied(night):
+    if not spatially_varied(frames,channels) or not spatially_varied(night,channels):
         raise ValueError('Scene rejected: uniform spatial output at requested or night brightness')
     return frames
 
 
-def prepare_candidate(current_id, layout, n):
+def prepare_candidate(current_id, layout, n, channels=4):
     # Download AND decode on a background worker; do not interrupt live UDP.
     candidate=fetch_scene()
     if not candidate or candidate['id']==current_id:
         return None
-    frames=checked_frames(candidate,layout,n)
+    frames=checked_frames(candidate,layout,n,channels=channels)
     validate(candidate)
     return candidate,frames
 
@@ -410,7 +423,7 @@ def cache_scene(scene):
         LOG.warning('RT cache write failed: %s',type(exc).__name__)
 
 
-def cached_candidate(layout,n):
+def cached_candidate(layout,n,channels=4):
     try:
         path=DATA/'rt_last_scene.json'
         if path.stat().st_size>270336: raise ValueError('Cache too large')
@@ -418,7 +431,7 @@ def cached_candidate(layout,n):
         now=datetime.now(timezone.utc)
         if not playback_allowed(scene,now) or expiry(scene)>now+timedelta(hours=6):
             raise ValueError('Cache outside permitted age')
-        return scene,checked_frames(scene,layout,n,False)
+        return scene,checked_frames(scene,layout,n,False,channels)
     except FileNotFoundError:
         return None
     except Exception as exc:
@@ -455,8 +468,9 @@ def recover_rt(x,expected):
 def stream_rt(x, info, poll, test=False, diagnostic=None, initial=None, expected_start=None):
     """Explicit RT opt-in; local looping, bounded grace period, soft transitions."""
     n=int(info['number_of_led'])
-    if info.get('led_profile')!='RGBW' or not 1<=n<=1200:
-        raise RuntimeError('RT requires a supported RGBW controller')
+    channels=controller_channels(info)
+    if not 1<=n<=1200:
+        raise RuntimeError('RT requires 1–1200 LEDs')
     x.ensure()
     version=x.req('fw/version').get('version','0.0.0')
     if tuple(int(a) for a in version.split('.')[:3])<(2,4,14):
@@ -478,16 +492,16 @@ def stream_rt(x, info, poll, test=False, diagnostic=None, initial=None, expected
     fallback=None
     if not test or continuous_gif:
         fallback_scene=local_recovery_scene()
-        fallback=(fallback_scene,checked_frames(fallback_scene,layout,n))
+        fallback=(fallback_scene,checked_frames(fallback_scene,layout,n,channels=channels))
     if continuous_gif:
         scene,frames=fallback; local=True
     elif test:
-        scene=rt_scene(); frames=diagnostic_frames(diagnostic,layout,n) if diagnostic else rt_frames(scene,layout,n)
-        frame_stats(frames,n,diagnostic or 'rt_test')
+        scene=rt_scene(); frames=diagnostic_frames(diagnostic,layout,n,channels) if diagnostic else rt_frames(scene,layout,n,channels=channels)
+        frame_stats(frames,n,diagnostic or 'rt_test',channels)
     else:
         # Start immediately from last good cache or tested local animation.
         # Feed polling begins on the background worker after entering RT.
-        prepared=initial if initial is not None and playback_allowed(initial[0],datetime.now(timezone.utc)) else cached_candidate(layout,n)
+        prepared=initial if initial is not None and playback_allowed(initial[0],datetime.now(timezone.utc)) else cached_candidate(layout,n,channels)
         if prepared:
             scene,frames=prepared
             LOG.info('Starting from last accepted cached scene')
@@ -504,7 +518,7 @@ def stream_rt(x, info, poll, test=False, diagnostic=None, initial=None, expected
     start=time.monotonic(); next_frame=start; next_check=start+RT_CHECK_INTERVAL; next_poll=start
     frame_idx=0; future=None; end=start+60 if test and not continuous_gif else float('inf')
     last_frame=None; transition_from=None; transition_step=0; hold_logged=False; next_status=start+60
-    LOG.info('RT start: %s | %s independent RGBW LEDs | %s FPS',scene['name'],n,FPS)
+    LOG.info('RT start: %s | %s independent %s LEDs | %s FPS',scene['name'],n,info['led_profile'],FPS)
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock, ThreadPoolExecutor(max_workers=1) as pool:
         sock.settimeout(1)
         while not STOP.is_set() and time.monotonic()<end:
@@ -521,7 +535,7 @@ def stream_rt(x, info, poll, test=False, diagnostic=None, initial=None, expected
                 recover_rt(x,expected)
                 next_check=time.monotonic()+RT_CHECK_INTERVAL
             if not test and now>=next_poll and future is None:
-                future=pool.submit(prepare_candidate,scene['id'],layout,n); next_poll=now+poll
+                future=pool.submit(prepare_candidate,scene['id'],layout,n,channels); next_poll=now+poll
             if future is not None and future.done():
                 try: prepared=future.result()
                 except Exception as exc:
@@ -547,7 +561,7 @@ def stream_rt(x, info, poll, test=False, diagnostic=None, initial=None, expected
                 transition_step+=1
                 target=blend_frame(transition_from,target,transition_step)
                 if transition_step==TRANSITION_FRAMES: transition_from=None
-            for packet in rt_packets(x.token,target):
+            for packet in rt_packets(x.token,target,channels):
                 if STOP.is_set(): break
                 try:
                     sock.sendto(packet,(x.host,7777))
@@ -1255,12 +1269,16 @@ def run():
     if mode not in ('diagnostic','probe','test','auto','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif','movie_auto','hybrid_auto','movie_test','movie_test_color','movie_test_uuid','movie_test_off') or not 60<=poll<=600: raise ValueError('Invalid options')
     cleanup=cfg.get('movie_cleanup','off')
     if cleanup not in ('off','ai_only'): raise ValueError('Invalid movie_cleanup option')
-    x=Xled(host); LOG.info('Twinkly AI Director 1.2.7 | mode=%s',mode)
+    x=Xled(host); LOG.info('Twinkly AI Director 1.3.0 | mode=%s',mode)
     info=x.info(); LOG.info('Controller: LEDs=%s profile=%s family=%s movie_capacity=%s',info.get('number_of_led'),info.get('led_profile'),info.get('fw_family'),info.get('movie_capacity'))
     if mode=='diagnostic':
-        LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to test and restart to try an animation.')
+        channels=controller_channels(info)
+        LOG.info('Detected %s: %s bytes per LED',info['led_profile'],channels)
+        LOG.info('Diagnostic only; no login or lighting commands sent. Change mode to rt_channels or rt_spatial and restart to try an animation.')
         return
-    if info.get('led_profile')!='RGBW': raise RuntimeError('Expected RGBW device')
+    channels=controller_channels(info)
+    if channels==3 and mode not in ('probe','rt_test','rt_auto','rt_channels','rt_index','rt_spatial','rt_gif'):
+        raise RuntimeError('RGB controllers support RT modes only; select rt_auto (movie uploads not yet verified)')
     if mode=='probe':
         probe(x)
         return
@@ -1319,3 +1337,4 @@ def main():
     while not STOP.wait(60): pass
 
 if __name__=='__main__': main()
+

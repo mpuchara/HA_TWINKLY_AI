@@ -1,3 +1,11 @@
+## 1.3.0 — RGB + RGBW RT compatibility
+
+- Automatically detects RGB (3 bytes) or RGBW (4 bytes) via XLED gestalt; rejects inconsistent reported widths.
+- RGB and RGBW share the existing feed. RGB raster rendering retains neutral tones; RGB approximates native white, while WRGB output stays unchanged.
+- RT UDP fragmentation, diagnostic patterns, spatial variation checks, cache, feed refresh and crossfades respect controller pixel width.
+- RGB supports RT v3 (firmware 2.4.14+) and read-only diagnostics. Movie/hybrid and legacy auto/test stay RGBW-only until RGB movie uploads are hardware-tested.
+- Adds software regression tests for profile detection, RGB rendering, white conversion, RT packet lengths and streaming, cache and guarded rejection of RGB movie mode. Physical RGB playback is not yet verified.
+
 # Changelog
 
 ## 1.2.7 — Day/night schedule
@@ -83,3 +91,4 @@
 - Preserve manual control; do not force RT after a possible manual override.
 - Public Supervisor repository metadata and installation documentation.
 - 14 local tests passed; Supervisor build and physical 1.1.3 playback remain unverified.
+

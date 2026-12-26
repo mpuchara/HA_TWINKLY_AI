@@ -1,15 +1,15 @@
-# Setup and configuration — Twinkly AI Director 1.2.7
+# Setup and configuration — Twinkly AI Director 1.3.0
 
 This is the operational setup guide for people and AI assistants (ChatGPT, Codex). Read it together with [AGENTS.md](../AGENTS.md) and the [app documentation](../twinkly_ai_director/DOCS.md). Version and valid options are authoritative in [config.yaml](../twinkly_ai_director/config.yaml).
 
 ## 1. What this installs
 
-Twinkly AI Director is a Home Assistant OS/Supervisor app (formerly add-on). It maps animations onto an existing photographic layout, renders RGBW frames locally and controls a Twinkly controller on the local network. The public scene feed is read through HTTPS; no OpenAI API key, inbound internet access, Home Assistant admin token inside this app, or separate cloud account is required. The AI that publishes the shared scene runs separately. Installing the app does **not** create a ChatGPT scheduled task, guarantee new hourly scenes, or give the installer permission to publish to the shared repository.
+Twinkly AI Director is a Home Assistant OS/Supervisor app (formerly add-on). It maps animations onto an existing photographic layout, renders RGB or WRGB frames locally and controls a Twinkly controller on the local network. The public scene feed is read through HTTPS; no OpenAI API key, inbound internet access, Home Assistant admin token inside this app, or separate cloud account is required. The AI that publishes the shared scene runs separately. Installing the app does **not** create a ChatGPT scheduled task, guarantee new hourly scenes, or give the installer permission to publish to the shared repository.
 
 | Component | Requirement |
 | --- | --- |
 | HA installation | Home Assistant OS with Supervisor, aarch64 or amd64 |
-| Lights | Twinkly RGBW, 1–1,200 LEDs; 600 RGBW Gen 2 has been used in hardware testing |
+| Lights | Twinkly RGB and RGBW, 1–1,200 LEDs; 600 RGBW Gen 2 has been used in hardware testing |
 | Firmware | RT requires 2.4.14+; MOVIE compatibility varies by firmware |
 | Mapping | Complete photographic 2D/3D layout created in official Twinkly app (cylindrical images require depth) |
 | Network | Controller's own private IPv4 address (RFC1918); reachable from HA over HTTP and UDP 7777; HTTPS egress to GitHub for shared scenes |
@@ -28,7 +28,7 @@ HA Container alone has no Supervisor app store. Do not install the legacy HACS i
 1. Select **Settings → Apps → Install app** (older versions: Settings → Add-ons → Add-on Store).
 2. Open **⋮ → Repositories**, add `https://github.com/mpuchara/HA_TWINKLY_AI`, then install **Twinkly AI Director**. Alternatively use [My Home Assistant – add repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fmpuchara%2FHA_TWINKLY_AI).
 3. Open its **Configuration** tab. Enter the controller's actual LAN IP. Leave the safe initial settings as shown. Save and press **Start**; open **Logs**.
-4. Check for `Twinkly AI Director 1.2.7 | mode=diagnostic`, controller LED count, RGBW profile and family. Diagnostics should send no lighting commands. Do not continue on a mismatched controller, absent connection or unsupported profile.
+4. Check for `Twinkly AI Director 1.3.0 | mode=diagnostic`, controller LED count, RGB or RGBW profile, bytes per LED and family. Diagnostics should send no lighting commands. Do not continue on a mismatched controller, absent connection or unsupported profile.
 
 ```yaml
 twinkly_ip: "192.168.1.100"  # EXAMPLE ONLY — replace with your actual controller IP
@@ -42,14 +42,16 @@ movie_cleanup: 'off'
 
 ## 4. Choose the correct production mode
 
+RGB controllers (3 bytes/LED) use `rt_auto` and RT diagnostics; RGBW controllers (4 bytes/LED) retain all existing modes. The app detects the format from the controller. RGB support is software-tested only; run `rt_channels` (red, green, blue, simulated white) before `rt_spatial` and confirm physical colors. Firmware must support XLED RT v3 (2.4.14+).
+
 | Mode | When to choose | Meaning |
 | --- | --- | --- |
 | `rt_auto` | First production deployment; no movie storage writes; strict night dimming while app runs | Continuously streams mapped scenes at 25 FPS, uses two-second transitions; keeps validated cache and local recovery |
-| `hybrid_auto` | Prefer controller-stored MOVIE playback with RT recovery when safe | Guarded 15 FPS WRGB upload with brief intentional OFF transaction; may switch to RT for the rest of the session |
-| `movie_auto` | Advanced users explicitly wanting MOVIE | Can keep previous safe movie if a new upload fails; finite controller memory |
+| `hybrid_auto` | RGBW only; prefer controller-stored MOVIE playback with RT recovery when safe | Guarded 15 FPS WRGB upload with brief intentional OFF transaction; may switch to RT for the rest of the session |
+| `movie_auto` | RGBW only; advanced users explicitly wanting MOVIE | Can keep previous safe movie if a new upload fails; finite controller memory |
 | `rt_gif` | Local rendering test without public feed | Continuous built-in Blue Ribbon Recovery animation |
 
-Recommended conservative production configuration: `rt_auto`. If MOVIE is desired and its intentional brief blackout is acceptable, choose `hybrid_auto` instead.
+Recommended conservative production configuration: `rt_auto`. If the device is RGBW, MOVIE is desired and its intentional brief blackout is acceptable, choose `hybrid_auto` instead.
 
 ```yaml
 twinkly_ip: "192.168.1.100"  # replace with your actual controller IP
@@ -70,7 +72,7 @@ All four keys are defined in the app schema:
 
 Copy the prompt below into ChatGPT or Codex, with the repository opened or linked. A browser-only assistant can guide the UI. A Codex session with authorized access to the actual HA terminal or an appropriate Supervisor API can perform the setup. A clone of the GitHub repository alone is not access to a user's HA installation.
 
-> Configure Twinkly AI Director from https://github.com/mpuchara/HA_TWINKLY_AI on my Home Assistant. Read AGENTS.md, docs/CONFIGURATION.md and twinkly_ai_director/config.yaml first. Find the actual HA instance and confirm the Twinkly IP with me or existing device metadata. Check existing installations; don't run two controllers. Install or update only this app and preserve existing settings. Start in diagnostic and verify logs. Ask me before active mapping or playback, then configure rt_auto (or hybrid_auto if I explicitly choose MOVIE). Use movie_cleanup='off'. Do not expose credentials, turn lights on, change global brightness, delete movies or touch other automations. Report actual version, mode, state, diagnostic and scene verification; distinguish physical confirmation from API success.
+> Configure Twinkly AI Director from https://github.com/mpuchara/HA_TWINKLY_AI on my Home Assistant. Read AGENTS.md, docs/CONFIGURATION.md and twinkly_ai_director/config.yaml first. Find the actual HA instance and confirm the Twinkly IP with me or existing device metadata. Check existing installations; don't run two controllers. Install or update only this app and preserve existing settings. Start in diagnostic and verify logs. Ask me before active mapping or playback, then configure rt_auto (or hybrid_auto for RGBW only if I explicitly choose MOVIE). Use movie_cleanup='off'. Do not expose credentials, turn lights on, change global brightness, delete movies or touch other automations. Report actual version, mode, state, diagnostic and scene verification; distinguish physical confirmation from API success.
 
 ### A. Detect access and installation
 
@@ -129,7 +131,7 @@ For POST calls use the same local authorization header and `Content-Type: applic
 ### C. Acceptance and rollback
 
 - Installation confirmed: correct app source, slug, version, options, one active controller instance.
-- Diagnostic confirmed: RGBW profile, LED count matches actual setup, controller reachable. Mapping confirmed: user observes correct orientation in rt_spatial. Normal playback: `RT active` or `MOVIE confirmed` and scene name; physical observation still required.
+- Diagnostic confirmed: RGB or RGBW profile, LED count matches actual setup, controller reachable. Mapping confirmed: user observes correct orientation in rt_spatial. Normal playback: `RT active` or `MOVIE confirmed` and scene name; physical observation still required.
 - If the user reports flicker, bad mapping or unexpected light state, stop only this app, restore prior options from backup, and let the user resume their usual effect in the official app. Do not force global brightness, power or movie deletion.
 
 ## 6. Troubleshooting
@@ -142,7 +144,7 @@ For POST calls use the same local authorization header and `Content-Type: applic
 | `PAUSED` / manual override | Do not automatically override user; close other Twinkly clients, confirm lights already on, restart manually if authorized |
 | `Rejected new scene or feed unavailable` | Distinguish invalid/expired JSON, media validation or HTTPS failure; inspect feed and scene expiry |
 | `MOVIE unavailable` / `MOVIE -> RT fallback for this session` | Use RT if suitable; check inventory with probe; restart hybrid only when user wants retry. Do not enable deletion |
-| `MOVIE confirmed` but incorrect lights | API verification is not physical; inspect actual tree, RGBW channels and mapping; use RT diagnostic if approved |
+| `MOVIE confirmed` but incorrect lights | API verification is not physical; inspect actual tree, LED channels and mapping; use RT diagnostic if approved |
 | No hourly changes | Check public scene timestamp/ID and HA logs separately. The add-on polls; the external publisher is responsible for a new scene |
 | Night dimming not applied | Check effective requested brightness, timezone, operating mode; MOVIE baked gain may remain when the app is stopped |
 
@@ -150,7 +152,7 @@ For advanced technical diagnostics and historical versions, see [DOCS.md](../twi
 
 ## 7. Manual Samba installation / upgrade
 
-Only if the repository method is unsuitable: [download the 1.2.7 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.2.7_Samba.zip), extract the `twinkly_ai_director` directory in the HA local apps/addons share (commonly `addons` via Samba). Refresh app store, install or rebuild the local app. Follow steps 2–4 above. Local and repository builds have separate full slugs. Stop old instance first, back up configuration, do not overwrite another app or remove data. For repository upgrade use normal store Update; no manual source edits to the installed container.
+Only if the repository method is unsuitable: [download the 1.3.0 Samba ZIP](https://github.com/mpuchara/HA_TWINKLY_AI/raw/main/releases/Twinkly_AI_Director_1.3.0_Samba.zip), extract the `twinkly_ai_director` directory in the HA local apps/addons share (commonly `addons` via Samba). Refresh app store, install or rebuild the local app. Follow steps 2–4 above. Local and repository builds have separate full slugs. Stop old instance first, back up configuration, do not overwrite another app or remove data. For repository upgrade use normal store Update; no manual source edits to the installed container.
 
 ## 8. Publisher / scene integration (optional, developers only)
 
@@ -165,8 +167,9 @@ Scene schema and artistic guidance: [AGENTS.md](../AGENTS.md) and [renderer.py](
 1. W Home Assistant OS wejdź w **Ustawienia → Aplikacje/Dodatki → Zainstaluj aplikację/Sklep dodatków → ⋮ → Repozytoria**. Dodaj `https://github.com/mpuchara/HA_TWINKLY_AI`.
 2. Zainstaluj **Twinkly AI Director**. W Konfiguracji wstaw rzeczywisty adres IP sterownika Twinkly, nie przykładowy adres. Ustaw `mode: diagnostic`, `poll_seconds: 120`, `movie_cleanup: 'off'`.
 3. Zapisz, uruchom, sprawdź logi. Przy lampkach już włączonych i zamkniętej aplikacji Twinkly uruchom `rt_spatial` i oceń fizycznie mapowanie.
-4. Ustaw `rt_auto` (zalecany na początek) lub `hybrid_auto` (jeżeli świadomie chcesz MOVIE i akceptujesz krótkie wygaszenie przy zmianie filmu). Zapisz i uruchom ponownie. Zweryfikuj logi i rzeczywisty efekt.
+4. Ustaw `rt_auto` (zalecany na początek) lub `hybrid_auto` (tylko RGBW; jeżeli świadomie chcesz MOVIE i akceptujesz krótkie wygaszenie przy zmianie filmu). Zapisz i uruchom ponownie. Zweryfikuj logi i rzeczywisty efekt.
 
 **Wklej do ChatGPT/Codexa:**
 
-> Skonfiguruj Twinkly AI Director z https://github.com/mpuchara/HA_TWINKLY_AI w moim Home Assistant. Przeczytaj AGENTS.md, docs/CONFIGURATION.md oraz twinkly_ai_director/config.yaml. Ustal faktyczny adres IP Twinkly i rodzaj instalacji HA, sprawdź poprzednie instancje, zachowaj ustawienia i zainstaluj wyłącznie ten dodatek. Zacznij od diagnostic i zweryfikuj logi. Po mojej zgodzie przetestuj mapowanie i ustaw rt_auto (hybrid_auto tylko jeśli zdecyduję się na MOVIE). Nie kasuj filmów, nie zmieniaj globalnej jasności, nie włączaj lampek samodzielnie ani nie zmieniaj innych automatyzacji. Jeśli nie masz dostępu do mojego HA, poprowadź mnie krok po kroku. Podaj faktyczny wynik, nie tylko plan.
+> Skonfiguruj Twinkly AI Director z https://github.com/mpuchara/HA_TWINKLY_AI w moim Home Assistant. Przeczytaj AGENTS.md, docs/CONFIGURATION.md oraz twinkly_ai_director/config.yaml. Ustal faktyczny adres IP Twinkly i rodzaj instalacji HA, sprawdź poprzednie instancje, zachowaj ustawienia i zainstaluj wyłącznie ten dodatek. Zacznij od diagnostic i zweryfikuj logi. Po mojej zgodzie przetestuj mapowanie i ustaw rt_auto (hybrid_auto tylko dla RGBW i jeśli zdecyduję się na MOVIE). Nie kasuj filmów, nie zmieniaj globalnej jasności, nie włączaj lampek samodzielnie ani nie zmieniaj innych automatyzacji. Jeśli nie masz dostępu do mojego HA, poprowadź mnie krok po kroku. Podaj faktyczny wynik, nie tylko plan.
+
