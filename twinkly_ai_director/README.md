@@ -1,14 +1,16 @@
-# Twinkly AI Director 1.2.7 – Continuous Animation
+# Twinkly AI Director 1.3.0 – RGB + RGBW
 
 Lokalny dodatek Home Assistant Supervisor, instalowany przez Sambę. Nie jest to integracja HACS.
+
+RGB i RGBW są wykrywane automatycznie. Dla RGB używaj `rt_channels`, `rt_spatial` i `rt_auto`; wymagane oprogramowanie 2.4.14+ z RT v3. Tryby MOVIE/hybrid i starsze auto/test pozostają tylko dla RGBW. RGB zweryfikowano testami programowymi, nie na fizycznych lampkach.
 
 ## Aktualizacja
 
 1. Zatrzymaj dotychczasowy dodatek i zachowaj kopię jego katalogu oraz konfiguracji.
 2. Rozpakuj ZIP do udziału `addons`, zastępując pliki w istniejącym katalogu `twinkly_ai_director` (nie twórz podwójnego zagnieżdżenia).
-3. W HA odśwież sklep dodatków i użyj opcji aktualizacji lub przebudowy lokalnego dodatku. Sprawdź, czy wersja to 1.2.1.
+3. W HA odśwież sklep dodatków i użyj opcji aktualizacji lub przebudowy lokalnego dodatku. Sprawdź, czy wersja to 1.3.0.
 4. Pozostaw dotychczasowy `twinkly_ip`. W konfiguracji ustaw `mode: rt_auto`, `poll_seconds: 120`. Włącz choinkę normalnie, zamknij aplikację Twinkly i uruchom dodatek. Nie uruchamiaj drugiego klienta RT równocześnie.
-5. W logach powinny pojawić się `Twinkly AI Director 1.2.7`, `RT start` oraz później `RT active`. Po przyjęciu nowej sceny pojawi się `RT scene changed`.
+5. W logach powinny pojawić się `Twinkly AI Director 1.3.0`, `RT start` oraz później `RT active`. Po przyjęciu nowej sceny pojawi się `RT scene changed`.
 
 ## Tryby
 
@@ -78,3 +80,4 @@ Capacity uses the reported movie count limit capped at 55 (fallback 15), with on
 ## 1.2.7: Updated brightness schedule
 
 The local ceiling is 100% from 06:00 to 22:59 and 8% from 23:00 to 05:59, Europe/Warsaw. Lower scene-requested brightness remains honored. There is no 22:00 dimming step or early cap change. New bright MOVIE uploads within three minutes of 23:00 are deferred; hybrid mode can switch to RT. The active MOVIE is updated when the ceiling changes, subject to controller response and memory safeguards. The controller's global brightness is unchanged. The add-on must run to enforce the schedule; a new daytime scene may be needed after a lower-brightness overnight scene. The AI scene publisher designs slightly dimmer colored backgrounds; this is a scene design rule, not a second local dimmer.
+

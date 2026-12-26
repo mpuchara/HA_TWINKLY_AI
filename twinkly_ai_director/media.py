@@ -1,4 +1,4 @@
-"""Bounded local raster decoder and RGBW mapper; never executes remote code."""
+"""Bounded local raster decoder and RGB/RGBW mapper; never executes remote code."""
 import base64
 import io
 import math
@@ -37,11 +37,13 @@ def mapped_points(layout, n):
         raise ValueError('Invalid LED map') from e
 
 
-def raster_frames(scene, layout, n):
+def raster_frames(scene, layout, n, channels=4):
     """Project 2D imagery onto a mapped 2D or 3D tree (XY or cylinder).
     GIF timing is sampled at the 25 FPS RT clock; transparency = black.
-    Neutral RGB component is extracted into the separate white LED channel.
+    Extract white only for WRGB controllers; RGB retains the original color.
+    
     """
+    if channels not in (3,4): raise ValueError('Unsupported pixel width')
     points = mapped_points(layout, n)
     cylinder = scene['projection'] == 'cylinder'
     if cylinder:
@@ -78,10 +80,13 @@ def raster_frames(scene, layout, n):
                 a,b,c,d = (pixels[x0,y0],pixels[x1,y0],pixels[x0,y1],pixels[x1,y1])
                 r,g,b = [((u*(1-fx)+v*fx)*(1-fy)+(q*(1-fx)+t*fx)*fy) for u,v,q,t in zip(a,b,c,d)]
                 mapped.add((round(r),round(g),round(b)))
-                white=min(r,g,b) if scene['white_channel'] else 0
-                output.extend(round(v*scene['brightness']) for v in (white,r-white,g-white,b-white))
+                if channels==3:
+                    output.extend(round(v*scene['brightness']) for v in (r,g,b))
+                else:
+                    white=min(r,g,b) if scene['white_channel'] else 0
+                    output.extend(round(v*scene['brightness']) for v in (white,r-white,g-white,b-white))
             mapped_counts.append(len(mapped))
-            output_counts.append(len(set(bytes(output[i:i+4]) for i in range(0,len(output),4))))
+            output_counts.append(len(set(bytes(output[i:i+channels]) for i in range(0,len(output),channels))))
             ms=f.info.get('duration',1000/FPS) or 1000/FPS
             cumulative+=max(1,int(ms))/1000*FPS
             if cumulative>MAX_FRAMES+1e-6: raise ValueError('Media exceeds 30 seconds at 25 FPS')
@@ -91,3 +96,4 @@ def raster_frames(scene, layout, n):
         if not frames: raise ValueError('Empty animation')
         logging.getLogger('director').info('Raster colors source/mapped/scaled min-max: %s/%s/%s', *[(min(c),max(c)) for c in (source_counts,mapped_counts,output_counts)])
         return frames
+

@@ -1,6 +1,6 @@
-# Twinkly AI Director 1.2.7
+# Twinkly AI Director 1.3.0
 
-Local animation playback for spatially mapped Twinkly RGBW lights. No ChatGPT or OpenAI API key is required to play the shared public scene feed. Rendering and controller commands are local.
+Local animation playback for spatially mapped Twinkly RGB and RGBW lights. No ChatGPT or OpenAI API key is required to play the shared public scene feed. Rendering and controller commands are local.
 
 **New installation / configuration:** [complete setup guide for users and ChatGPT/Codex](https://github.com/mpuchara/HA_TWINKLY_AI/blob/main/docs/CONFIGURATION.md). Coding-agent instructions: [AGENTS.md](https://github.com/mpuchara/HA_TWINKLY_AI/blob/main/AGENTS.md). Use these instructions for both manual and authorized automatic installation.
 
@@ -9,16 +9,20 @@ Local animation playback for spatially mapped Twinkly RGBW lights. No ChatGPT or
 ## Requirements
 
 - Home Assistant OS with Supervisor, aarch64 or amd64.
-- Twinkly RGBW, 1–1,200 LEDs; RT requires firmware >=2.4.14. A 600 RGBW Gen 2 has been used in hardware testing.
+- Twinkly RGB and RGBW, 1–1,200 LEDs; RT requires firmware >=2.4.14. A 600 RGBW Gen 2 has been used in hardware testing.
 - Complete official photographic 2D/3D layout; cylinder projection needs depth.
 - Private controller IPv4 reachable over LAN HTTP and UDP 7777. HTTPS output to GitHub for the feed; no inbound ports.
+
+## RGB compatibility (new in 1.3.0)
+
+The `gestalt` LED profile determines the wire format: RGB is red/green/blue (3 bytes), RGBW remains white/red/green/blue (4 bytes). If the reported byte width disagrees, playback is refused. Both profiles consume the same feed; RGB raster colors retain the original RGB values and native RGBW palettes approximate white with equal RGB components, normalized before brightness scaling. RGB RT playback, cache, diagnostics, crossfades and local recovery use the detected width. XLED RT v3 needs firmware 2.4.14+. RGB hardware testing is still needed. Use `rt_channels` for red, green, blue and simulated white, followed by `rt_spatial` and `rt_auto`. MOVIE/hybrid and legacy auto/test are RGBW-only; the RGB controller is never sent those upload commands.
 
 ## First start
 
 1. Check for any existing local/repository version or historical HACS integration. Back up configuration; never run multiple controllers simultaneously.
 2. In Configuration enter actual controller IP (not the HA IP), select diagnostic, save/start and check controller profile and LED count in logs.
 3. With user's permission, lights already on using official app and other clients closed, select rt_spatial and restart to test mapping for 60 seconds. Expect red top, yellow middle, green bottom. Observe actual tree.
-4. Choose rt_auto for initial production use or hybrid_auto if MOVIE is desired and a brief intentional OFF transaction is acceptable. Save and restart. Check logs and seek physical confirmation. Use rt_gif only for local animation tests.
+4. Choose rt_auto for initial production use or (RGBW only) hybrid_auto if MOVIE is desired and a brief intentional OFF transaction is acceptable. Save and restart. Check logs and seek physical confirmation. Use rt_gif only for local animation tests.
 5. Enable Start on boot only for verified normal operation if desired.
 
 Safe initial options — replace the example address with your actual Twinkly IP:
@@ -31,7 +35,7 @@ movie_cleanup: 'off'
 
 `poll_seconds` range: 60–600 (default 120). Use `movie_cleanup: 'off'` unless separately authorized; ai_only has destructive bulk-delete implications and strict archive/ownership/playlist guards.
 
-## Modes (1.2.7)
+## Modes (1.3.0)
 
 | Mode | Purpose |
 | --- | --- |
@@ -59,7 +63,7 @@ Keep private IPs, tokens, full LED maps and unredacted logs private. Do not expo
 
 ## Historical and advanced MOVIE notes
 
-The following version-specific sections preserve the technical history of diagnostics and upload behavior. For current 1.2.7 production settings, use the mode table and configuration guide above. Later version notes supersede earlier parameters.
+The following version-specific sections preserve the technical history of diagnostics and upload behavior. For current 1.3.0 production settings, use the mode table and configuration guide above. Later version notes supersede earlier parameters.
 
 ## Experimental MOVIE and hybrid modes (1.2.1)
 
@@ -105,3 +109,4 @@ Capacity uses the reported movie count limit capped at 55 (fallback 15), with on
 ## 1.2.7: Updated brightness schedule
 
 The local ceiling is 100% from 06:00 to 22:59 and 8% from 23:00 to 05:59, Europe/Warsaw. Lower scene-requested brightness remains honored. There is no 22:00 dimming step or early cap change. New bright MOVIE uploads within three minutes of 23:00 are deferred; hybrid mode can switch to RT. The active MOVIE is updated when the ceiling changes, subject to controller response and memory safeguards. The controller's global brightness is unchanged. The add-on must run to enforce the schedule; a new daytime scene may be needed after a lower-brightness overnight scene. The AI scene publisher designs slightly dimmer colored backgrounds; this is a scene design rule, not a second local dimmer.
+

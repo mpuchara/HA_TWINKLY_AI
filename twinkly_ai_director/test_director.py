@@ -694,4 +694,72 @@ class ProductionMovieTests(unittest.TestCase):
         for hour,minute,cap in ((20,56,1.0),(20,57,1.0),(21,57,1.0),(21,59,1.0),(22,0,.08),(4,59,.08),(5,0,1.0)):
             self.assertEqual(d.production_gain(scene,datetime(2026,12,11,hour,minute,tzinfo=timezone.utc)),cap)
 
+
+
+class RGBTests(unittest.TestCase):
+    def test_profile(self):
+        for profile,width in [('RGB',3),('RGBW',4)]:
+            self.assertEqual(d.controller_channels({'led_profile':profile,'bytes_per_led':width}),width)
+            self.assertEqual(d.controller_channels({'led_profile':profile}),width)
+        for info in ({'led_profile':'W'}, {'led_profile':'RGB','bytes_per_led':4}, {'led_profile':'RGBW','bytes_per_led':3}):
+            with self.assertRaises(RuntimeError): d.controller_channels(info)
+
+    def test_rgb_packets(self):
+        for n in (1,105,300,301,600,1200):
+            frame=bytes([10,20,30])*n
+            packets=d.rt_packets(FakeController.token,frame,3)
+            self.assertEqual(b''.join(p[12:] for p in packets),frame)
+            self.assertEqual([p[11] for p in packets],list(range(len(packets))))
+            self.assertTrue(all(len(p[12:])<=900 and len(p[12:])%3==0 for p in packets))
+        with self.assertRaises(ValueError): d.rt_packets(FakeController.token,b'1234',3)
+
+    def test_white_conversion(self):
+        self.assertEqual(d.pixel_bytes(0,0,0,255,channels=3),b'\xff\xff\xff')
+        self.assertEqual(d.pixel_bytes(255,0,0,255,.5,3),bytes([128,64,64]))
+        self.assertEqual(d.pixel_bytes(1,2,3,4,channels=4),bytes([4,1,2,3]))
+        scene=d.rt_scene(); scene.update(palette=[[0,0,0,255]]*2,brightness=.5,pattern='wave')
+        self.assertEqual(d.rt_frames(scene,LAYOUT,600,channels=3)[0],bytes([128,128,128])*600)
+
+    def test_rgb_media_white_flag_and_variation(self):
+        b=io.BytesIO()
+        img=Image.new('RGB',(2,2)); img.putdata([(255,255,255),(255,0,0),(0,255,0),(0,0,255)])
+        img.save(b,format='PNG')
+        scene={**d.local_recovery_scene(),'media_b64':base64.b64encode(b.getvalue()).decode()}
+        a=d.checked_frames(scene,LAYOUT,600,channels=3)
+        b=d.checked_frames({**scene,'white_channel':False},LAYOUT,600,channels=3)
+        self.assertEqual(a,b)
+        self.assertEqual(len(a[0]),1800)
+        self.assertTrue(d.spatially_varied(a,3))
+        self.assertFalse(d.spatially_varied([b'\x11\x22\x33'*600],3))
+        for mode in ('rt_channels','rt_index','rt_spatial'):
+            frames=d.diagnostic_frames(mode,LAYOUT,600,3)
+            self.assertTrue(all(len(f)==1800 for f in frames))
+        self.assertEqual(d.diagnostic_frames('rt_channels',{},1,3)[-1],bytes([20,20,20]))
+
+    def test_rgb_stream_wire(self):
+        class RGBSocket(Socket):
+            def sendto(self,p,addr):
+                self.sent+=1; self.chunks.append(p[12:])
+                if len(self.chunks)==2:
+                    self.frames.add(b''.join(self.chunks)); self.chunks=[]
+        c=Clock(1); sock=RGBSocket(); x=FakeController()
+        with patch.object(d,'STOP',c),patch.object(d.time,'monotonic',c.monotonic),patch.object(d.socket,'socket',return_value=sock):
+            d.stream_rt(x,{'number_of_led':600,'led_profile':'RGB','bytes_per_led':3},120,test=True,diagnostic='rt_channels')
+        self.assertEqual(sock.frames,{bytes([20,0,0])*600})
+
+    def test_rgb_legacy_movie_refused_before_login(self):
+        with tempfile.TemporaryDirectory() as t, patch.object(d,'DATA',Path(t)), patch.object(d,'Xled') as factory:
+            (Path(t)/'options.json').write_text('{"twinkly_ip":"192.168.1.2","mode":"hybrid_auto","poll_seconds":120}')
+            x=factory.return_value; x.info.return_value={'number_of_led':600,'led_profile':'RGB','bytes_per_led':3}
+            with self.assertRaisesRegex(RuntimeError,'RT modes only'): d.run()
+            x.ensure.assert_not_called(); x.req.assert_not_called()
+
+    def test_rgb_feed_and_cache(self):
+        scene=d.local_recovery_scene()
+        with tempfile.TemporaryDirectory() as t, patch.object(d,'DATA',Path(t)), patch.object(d,'fetch_scene',return_value=scene):
+            s,frames=d.prepare_candidate(None,LAYOUT,600,3)
+            d.cache_scene(s)
+            self.assertEqual(d.cached_candidate(LAYOUT,600,3),(s,frames))
+            self.assertTrue(all(len(f)==1800 for f in frames))
+
 if __name__=='__main__': unittest.main()
